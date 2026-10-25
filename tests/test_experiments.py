@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,48 @@ def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path, monkeypat
     assert (out_dir / "run.json").exists()
     # 2 batches x 2 attack views (plain, adaptive jpeg50) x 2 objectives x 2 budgets
     assert len(calls) == 2 * 2 * 2 * 2
+
+
+def test_interrupted_run_resumes_finished_models(toy_model, toy_queries, tmp_path):
+    image_root, queries = toy_queries
+    cfg = ExperimentConfig(
+        name="toy",
+        models=("a", "b"),
+        budgets=(0, 4),
+        steps=2,
+        batch_size=3,
+        image_root=str(image_root),
+        output_dir=str(tmp_path / "out"),
+    )
+    loaded = []
+
+    def crash_on_b(name, device):
+        loaded.append(name)
+        if name == "b":
+            raise RuntimeError("crash")
+        return toy_model
+
+    with pytest.raises(RuntimeError):
+        run(cfg, model_loader=crash_on_b, queries=queries, download=False)
+    assert {r["model"] for r in read_rows(tmp_path / "out" / "toy" / "rows.csv")} == {"a"}
+
+    loaded.clear()
+    out_dir = run(
+        cfg,
+        model_loader=lambda n, d: loaded.append(n) or toy_model,
+        queries=queries,
+        download=False,
+    )
+    assert loaded == ["b"]
+    rows = read_rows(out_dir / "rows.csv")
+    assert len(rows) == 2 * 6 * 2
+
+    # a different config starts over instead of mixing rows
+    loaded.clear()
+    run(
+        replace(cfg, steps=3),
+        model_loader=lambda n, d: loaded.append(n) or toy_model,
+        queries=queries,
+        download=False,
+    )
+    assert loaded == ["a", "b"]

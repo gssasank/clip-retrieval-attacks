@@ -268,21 +268,49 @@ def run(
 
     out_dir = Path(cfg.output_dir) / cfg.name
     out_dir.mkdir(parents=True, exist_ok=True)
-    rows: list[dict] = []
+    rows = resumable_rows(out_dir, cfg)
+    done = {row["model"] for row in rows}
     for model_name in cfg.models:
+        if model_name in done:
+            continue
         model = model_loader(model_name, device)
         apply_precision(model, cfg.precision)
         rows.extend(evaluate(model, model_name, queries, cfg, cfg.image_root))
         del model
         if device.type == "cuda":
             torch.cuda.empty_cache()
+        # Save after every model, so a crash in a long run loses at most one model.
+        write_rows(out_dir / "rows.csv", rows)
+        metadata = run_metadata(cfg, device)
+        metadata["completed_models"] = [m for m in cfg.models if m in {r["model"] for r in rows}]
+        (out_dir / "run.json").write_text(json.dumps(metadata, indent=2))
+    return out_dir
 
-    with open(out_dir / "rows.csv", "w", newline="") as f:
+
+def resumable_rows(out_dir: Path, cfg: ExperimentConfig) -> list[dict]:
+    """Rows from an earlier, interrupted run of the same config; empty if there is none.
+
+    A run is resumed only when its saved config matches `cfg` exactly, so changing any
+    setting starts the experiment over instead of mixing rows from two configs.
+    """
+    try:
+        saved = json.loads((out_dir / "run.json").read_text())["config"]
+        with open(out_dir / "rows.csv", newline="") as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, KeyError, ValueError):
+        return []
+    if saved != json.loads(json.dumps(asdict(cfg))):
+        return []
+    return rows
+
+
+def write_rows(path: Path, rows: list[dict]) -> None:
+    partial = path.with_name(path.name + ".part")
+    with open(partial, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    (out_dir / "run.json").write_text(json.dumps(run_metadata(cfg, device), indent=2))
-    return out_dir
+    partial.replace(path)
 
 
 def run_metadata(cfg: ExperimentConfig, device: torch.device) -> dict:
