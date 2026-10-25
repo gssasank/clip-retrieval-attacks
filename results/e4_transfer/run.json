@@ -1,0 +1,53 @@
+{
+  "config": {
+    "name": "e4_transfer",
+    "models": [
+      "clip-l14"
+    ],
+    "budgets": [
+      0,
+      2,
+      4,
+      8
+    ],
+    "objectives": [
+      "away",
+      "toward"
+    ],
+    "task": "MSCOCO_i2t",
+    "n_queries": 1000,
+    "steps": 20,
+    "step_size_ratio": 0.25,
+    "random_start": true,
+    "defenses": [
+      {
+        "name": "none",
+        "quality": null
+      }
+    ],
+    "adaptive": [
+      true
+    ],
+    "batch_size": 32,
+    "seed": 0,
+    "image_root": "data/images",
+    "output_dir": "results",
+    "device": "auto",
+    "precision": "bf16",
+    "transfer_to": [
+      "clip-l14",
+      "tecoa4-l14",
+      "fare4-l14",
+      "ours-fare4-l14"
+    ]
+  },
+  "git_commit": "f3c83bcd9431470a1025c3e3399c059109dacc4d",
+  "finished_at": "2026-10-25T18:50:21+00:00",
+  "device": "cuda",
+  "gpu": "NVIDIA GB10",
+  "torch": "2.14.1+cu130",
+  "python": "3.12.3",
+  "completed_models": [
+    "clip-l14"
+  ]
+}
