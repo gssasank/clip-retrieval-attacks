@@ -34,6 +34,19 @@ def toy_model() -> EmbeddingModel:
 
 
 @pytest.fixture
+def other_toy_model() -> EmbeddingModel:
+    """A second stand-in with different weights, for transfer between models."""
+    torch.manual_seed(5)
+    image_encoder = nn.Sequential(
+        nn.Conv2d(3, 4, kernel_size=16, stride=16),
+        nn.AdaptiveAvgPool2d(2),
+        nn.Flatten(),
+        nn.Linear(4 * 4, DIM),
+    )
+    return EmbeddingModel(image_encoder.eval().requires_grad_(False), _text_encoder)
+
+
+@pytest.fixture
 def images() -> torch.Tensor:
     torch.manual_seed(1)
     return torch.rand(4, 3, 64, 64)

@@ -10,7 +10,7 @@ import numpy as np
 
 from cra.metrics import bootstrap_ci
 
-GROUP_KEYS = ("model", "defense", "adaptive", "objective", "budget")
+GROUP_KEYS = ("model", "eval_model", "defense", "adaptive", "objective", "budget")
 
 
 def read_rows(path: str | Path) -> list[dict]:
@@ -26,10 +26,11 @@ def summarize(rows: list[dict], ks: tuple[int, ...] = (1, 5, 10), seed: int = 0)
     """
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for row in rows:
+        row = {**row, "eval_model": row.get("eval_model") or row["model"]}  # older rows
         groups[tuple(row[k] for k in GROUP_KEYS)].append(row)
 
     summary = []
-    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], k[3], int(k[4]))):
+    for key in sorted(groups, key=lambda k: (*k[:-1], int(k[-1]))):
         group = groups[key]
         adv_rank = np.array([int(r["adv_rank"]) for r in group])
         target_rank = np.array([int(r["adv_target_rank"]) for r in group])
@@ -47,11 +48,11 @@ def summarize(rows: list[dict], ks: tuple[int, ...] = (1, 5, 10), seed: int = 0)
 
 
 def to_markdown(summary: list[dict], ks: tuple[int, ...] = (1, 10)) -> str:
-    header = ["model", "defense", "adaptive", "objective", "eps (/255)", "n"]
+    header = ["attacked", "scored on", "defense", "adaptive", "objective", "eps (/255)", "n"]
     header += [f"R@{k}" for k in ks] + [f"hijack@{k}" for k in ks] + ["true-caption sim"]
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     for s in summary:
-        cells = [s["model"], s["defense"], s["adaptive"], s["objective"], s["budget"], s["n"]]
+        cells = [s[k] for k in GROUP_KEYS] + [s["n"]]
         for label in ("recall", "hijack"):
             for k in ks:
                 lo, hi = s[f"{label}@{k}_ci"]

@@ -77,6 +77,7 @@ class ExperimentConfig:
     output_dir: str = "results"
     device: str = "auto"
     precision: str = "tf32"  # fp32, tf32 (TF32 matmuls), or bf16 (mixed precision encoders)
+    transfer_to: tuple[str, ...] = ()  # if set, attacks on each model are scored on these
 
     def __post_init__(self) -> None:
         bad = set(self.objectives) - set(OBJECTIVES)
@@ -86,12 +87,14 @@ class ExperimentConfig:
             raise ValueError("Budgets must be non-negative")
         if self.precision not in PRECISIONS:
             raise ValueError(f"Unknown precision {self.precision!r}; choose from {PRECISIONS}")
+        if self.transfer_to and any(d.name != "none" for d in self.defenses):
+            raise ValueError("Transfer experiments score undefended models only")
 
     @classmethod
     def from_dict(cls, raw: dict) -> ExperimentConfig:
         raw = dict(raw)
         raw["defenses"] = tuple(DefenseConfig(**d) for d in raw.get("defenses", [{"name": "none"}]))
-        for key in ("models", "budgets", "objectives", "adaptive"):
+        for key in ("models", "budgets", "objectives", "adaptive", "transfer_to"):
             if key in raw:
                 raw[key] = tuple(raw[key])
         return cls(**raw)
@@ -151,10 +154,20 @@ def evaluate(
     queries: Sequence[ImageToTextQuery],
     cfg: ExperimentConfig,
     image_root: str | Path,
+    scored_on: dict[str, EmbeddingModel] | None = None,
 ) -> list[dict]:
-    """Attack every query under every setting in `cfg` and return one row per result."""
+    """Attack every query under every setting in `cfg` and return one row per result.
+
+    Attacks are crafted on `model`. They are scored on `model` itself, or, if `scored_on`
+    is given, on each of those models (a transfer attack; the attacker never queries them).
+    """
     device = model.device
-    text_cache = TextCache(model)
+    scorers = scored_on if scored_on is not None else {model_name: model}
+    source_texts = TextCache(model)
+    text_caches = {
+        name: source_texts if scorer is model else TextCache(scorer)
+        for name, scorer in scorers.items()
+    }
     rows: list[dict] = []
     batches = [queries[i : i + cfg.batch_size] for i in range(0, len(queries), cfg.batch_size)]
 
@@ -163,26 +176,37 @@ def evaluate(
         n_candidates = len(batch[0].candidates)
         if any(len(q.candidates) != n_candidates for q in batch):
             raise ValueError("All queries in a batch need the same number of candidates")
-        candidates = text_cache([t for q in batch for t in q.candidates])
-        candidates = candidates.view(len(batch), n_candidates, -1)
+        texts = [t for q in batch for t in q.candidates]
+        candidates = {
+            name: cache(texts).view(len(batch), n_candidates, -1)
+            for name, cache in text_caches.items()
+        }
+        source_candidates = source_texts(texts).view(len(batch), n_candidates, -1)
         positive = torch.tensor([q.positive for q in batch], device=device)
         target = torch.tensor([pick_target(q, cfg.seed) for q in batch], device=device)
-        positive_emb = candidates[torch.arange(len(batch)), positive]
-        target_emb = candidates[torch.arange(len(batch)), target]
+        positive_emb = source_candidates[torch.arange(len(batch)), positive]
+        target_emb = source_candidates[torch.arange(len(batch)), target]
 
-        def score(
-            pixels: torch.Tensor, defense: DefenseConfig, candidates=candidates
-        ) -> torch.Tensor:
-            with torch.no_grad():
-                image_emb = model.encode_image(defense.apply(pixels))
-            return torch.einsum("bd,bcd->bc", image_emb, candidates)
+        def outcomes(
+            pixels: torch.Tensor,
+            defense: DefenseConfig,
+            candidates=candidates,
+            positive=positive,
+            target=target,
+        ) -> dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+            """Per scoring model: rank of the true caption, rank of the target, true sim."""
+            results = {}
+            for name, scorer in scorers.items():
+                with torch.no_grad():
+                    image_emb = scorer.encode_image(defense.apply(pixels))
+                scores = torch.einsum("bd,bcd->bc", image_emb, candidates[name])
+                true_sim = scores.gather(1, positive.view(-1, 1)).squeeze(1)
+                results[name] = (ranks(scores, positive), ranks(scores, target), true_sim)
+            return results
 
         transfer_attacks: dict[tuple[str, int], torch.Tensor] = {}
         for defense, adaptive in cfg.attack_settings():
-            clean_scores = score(images, defense)
-            clean_rank = ranks(clean_scores, positive)
-            clean_target_rank = ranks(clean_scores, target)
-            clean_true_sim = clean_scores.gather(1, positive.view(-1, 1)).squeeze(1)
+            clean = outcomes(images, defense)
 
             def embed(pixels: torch.Tensor, defense=defense, adaptive=adaptive) -> torch.Tensor:
                 return model.encode_image(defense.attack_view(pixels, adaptive))
@@ -216,31 +240,32 @@ def evaluate(
                     max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
                     if (max_change > eps + 1e-6).any():
                         raise RuntimeError("Attack left the perturbation budget")
-                    adv_scores = score(adversarial, defense)
-                    adv_rank = ranks(adv_scores, positive)
-                    adv_target_rank = ranks(adv_scores, target)
-                    adv_true_sim = adv_scores.gather(1, positive.view(-1, 1)).squeeze(1)
-                    for i, query in enumerate(batch):
-                        rows.append(
-                            {
-                                "experiment": cfg.name,
-                                "model": model_name,
-                                "defense": defense.label,
-                                "adaptive": adaptive,
-                                "objective": objective_name,
-                                "budget": budget,
-                                "steps": cfg.steps,
-                                "query_id": query.query_id,
-                                "clean_rank": int(clean_rank[i]),
-                                "adv_rank": int(adv_rank[i]),
-                                "target_index": int(target[i]),
-                                "clean_target_rank": int(clean_target_rank[i]),
-                                "adv_target_rank": int(adv_target_rank[i]),
-                                "clean_true_sim": round(float(clean_true_sim[i]), 6),
-                                "adv_true_sim": round(float(adv_true_sim[i]), 6),
-                                "max_change_255": round(float(max_change[i]) * 255, 4),
-                            }
-                        )
+                    adv = outcomes(adversarial, defense)
+                    for eval_name in scorers:
+                        clean_rank, clean_target_rank, clean_true_sim = clean[eval_name]
+                        adv_rank, adv_target_rank, adv_true_sim = adv[eval_name]
+                        for i, query in enumerate(batch):
+                            rows.append(
+                                {
+                                    "experiment": cfg.name,
+                                    "model": model_name,
+                                    "eval_model": eval_name,
+                                    "defense": defense.label,
+                                    "adaptive": adaptive,
+                                    "objective": objective_name,
+                                    "budget": budget,
+                                    "steps": cfg.steps,
+                                    "query_id": query.query_id,
+                                    "clean_rank": int(clean_rank[i]),
+                                    "adv_rank": int(adv_rank[i]),
+                                    "target_index": int(target[i]),
+                                    "clean_target_rank": int(clean_target_rank[i]),
+                                    "adv_target_rank": int(adv_target_rank[i]),
+                                    "clean_true_sim": round(float(clean_true_sim[i]), 6),
+                                    "adv_true_sim": round(float(adv_true_sim[i]), 6),
+                                    "max_change_255": round(float(max_change[i]) * 255, 4),
+                                }
+                            )
     return rows
 
 
@@ -270,12 +295,20 @@ def run(
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = resumable_rows(out_dir, cfg)
     done = {row["model"] for row in rows}
+    scored_on = None
+    if cfg.transfer_to and set(cfg.models) - done:
+        scored_on = {name: model_loader(name, device) for name in cfg.transfer_to}
+        for scorer in scored_on.values():
+            apply_precision(scorer, cfg.precision)
     for model_name in cfg.models:
         if model_name in done:
             continue
-        model = model_loader(model_name, device)
+        if scored_on is not None and model_name in scored_on:
+            model = scored_on[model_name]
+        else:
+            model = model_loader(model_name, device)
         apply_precision(model, cfg.precision)
-        rows.extend(evaluate(model, model_name, queries, cfg, cfg.image_root))
+        rows.extend(evaluate(model, model_name, queries, cfg, cfg.image_root, scored_on))
         del model
         if device.type == "cuda":
             torch.cuda.empty_cache()
@@ -299,7 +332,13 @@ def resumable_rows(out_dir: Path, cfg: ExperimentConfig) -> list[dict]:
             rows = list(csv.DictReader(f))
     except (OSError, KeyError, ValueError):
         return []
-    if saved != json.loads(json.dumps(asdict(cfg))):
+    current = json.loads(json.dumps(asdict(cfg)))
+    defaults = json.loads(json.dumps(asdict(ExperimentConfig(name="", models=(), budgets=()))))
+    # Settings added to the schema after a run started count as unchanged at their default.
+    added = {k for k in current if k not in saved}
+    if any(current[k] != defaults[k] for k in added):
+        return []
+    if saved != {k: v for k, v in current.items() if k not in added}:
         return []
     return rows
 

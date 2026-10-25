@@ -22,7 +22,7 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 | E1 | How much does an untargeted attack break retrieval on ViT-L/14? | `configs/e1_untargeted.yaml` |
 | E2 | How often can an attacker make an image retrieve a chosen caption? | `configs/e2_targeted.yaml` |
 | E3 | Are larger CLIP models harder to attack at the same budget? | `configs/e3_model_size.yaml` (B/32, B/16) with the L/14 rows of E1 and E2 |
-| E4 | Do attacks crafted on one model transfer to others? | planned |
+| E4 | Do attacks crafted on one model transfer to others, including robust ones? | `configs/e4_transfer.yaml` |
 | E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`; fine-tuning planned |
 
 ## Quick start

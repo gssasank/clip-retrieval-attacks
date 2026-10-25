@@ -89,7 +89,7 @@ def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path, monkeypat
             assert row["adv_rank"] == row["clean_rank"]
     summary = summarize(rows)
     assert len(summary) == 3 * 2 * 2
-    assert "| model |" in to_markdown(summary)
+    assert "| attacked | scored on |" in to_markdown(summary)
     assert (out_dir / "run.json").exists()
     # 2 batches x 2 attack views (plain, adaptive jpeg50) x 2 objectives x 2 budgets
     assert len(calls) == 2 * 2 * 2 * 2
@@ -138,3 +138,68 @@ def test_interrupted_run_resumes_finished_models(toy_model, toy_queries, tmp_pat
         download=False,
     )
     assert loaded == ["a", "b"]
+
+
+def test_transfer_scores_every_target_and_matches_white_box(
+    toy_model, other_toy_model, toy_queries, tmp_path
+):
+    models = {"a": toy_model, "b": other_toy_model}
+    image_root, queries = toy_queries
+    base = dict(
+        budgets=(0, 8),
+        objectives=("away", "toward"),
+        steps=3,
+        batch_size=4,
+        image_root=str(image_root),
+    )
+    transfer = ExperimentConfig(
+        name="transfer",
+        models=("a", "b"),
+        transfer_to=("a", "b"),
+        output_dir=str(tmp_path / "t"),
+        **base,
+    )
+    out = run(transfer, model_loader=lambda n, d: models[n], queries=queries, download=False)
+    rows = read_rows(out / "rows.csv")
+    assert len(rows) == 2 * 2 * 6 * 2 * 2  # sources x targets x queries x objectives x budgets
+
+    white_box = ExperimentConfig(
+        name="white", models=("a", "b"), output_dir=str(tmp_path / "w"), **base
+    )
+    out = run(white_box, model_loader=lambda n, d: models[n], queries=queries, download=False)
+    expected = {
+        (r["model"], r["objective"], r["budget"], r["query_id"]): r["adv_rank"]
+        for r in read_rows(out / "rows.csv")
+    }
+    diagonal = {
+        (r["model"], r["objective"], r["budget"], r["query_id"]): r["adv_rank"]
+        for r in rows
+        if r["model"] == r["eval_model"]
+    }
+    assert diagonal == expected
+
+
+def test_transfer_rejects_defenses():
+    with pytest.raises(ValueError):
+        ExperimentConfig(
+            name="x",
+            models=("a",),
+            budgets=(0,),
+            transfer_to=("a",),
+            defenses=(DefenseConfig("jpeg", 50),),
+        )
+
+
+def test_resume_accepts_settings_added_later_at_their_default(tmp_path):
+    import json
+    from dataclasses import asdict
+
+    from cra.experiments import resumable_rows
+
+    cfg = ExperimentConfig(name="x", models=("a",), budgets=(0,))
+    saved = json.loads(json.dumps(asdict(cfg)))
+    del saved["transfer_to"]
+    (tmp_path / "run.json").write_text(json.dumps({"config": saved}))
+    (tmp_path / "rows.csv").write_text("model,adv_rank\na,0\n")
+    assert len(resumable_rows(tmp_path, cfg)) == 1
+    assert resumable_rows(tmp_path, replace(cfg, transfer_to=("a",))) == []
