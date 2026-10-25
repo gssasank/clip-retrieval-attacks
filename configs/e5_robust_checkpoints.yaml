@@ -1,0 +1,7 @@
+# E5 (baselines): published adversarially fine-tuned CLIP models, under the same attack.
+name: e5_robust_checkpoints
+models: [clip-l14, tecoa4-l14, fare4-l14]
+objectives: [away, toward]
+budgets: [0, 2, 4, 8]
+n_queries: 1000
+steps: 50

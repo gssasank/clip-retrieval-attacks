@@ -1,0 +1,8 @@
+# A few minutes on one GPU: checks downloads, models and the attack end to end.
+name: smoke
+models: [clip-b32]
+objectives: [away, toward]
+budgets: [0, 8]
+n_queries: 32
+steps: 5
+batch_size: 16

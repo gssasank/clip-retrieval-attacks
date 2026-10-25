@@ -1,0 +1,1 @@
+Each experiment writes `results/<name>/` with `rows.csv` (one row per query and setting), `summary.csv`, `summary.md` and `run.json` (config, git commit, versions). Finished summaries are committed here once the runs are final; the raw rows are attached to the release.

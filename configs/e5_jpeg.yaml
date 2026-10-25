@@ -1,0 +1,15 @@
+# E5 (JPEG part): does JPEG compression survive an attacker who knows about it?
+# adaptive false = attack the plain model, then compress (transfer).
+# adaptive true  = attack through JPEG with a straight-through gradient.
+name: e5_jpeg
+models: [clip-l14]
+objectives: [away]
+budgets: [0, 2, 4, 8]
+n_queries: 1000
+steps: 50
+defenses:
+  - {name: none}
+  - {name: jpeg, quality: 75}
+  - {name: jpeg, quality: 50}
+  - {name: jpeg, quality: 30}
+adaptive: [false, true]

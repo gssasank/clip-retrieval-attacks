@@ -1,0 +1,7 @@
+# E1: how much does an untargeted attack break image-to-text retrieval on CLIP ViT-L/14?
+name: e1_untargeted
+models: [clip-l14]
+objectives: [away]
+budgets: [0, 1, 2, 4, 8]
+n_queries: 1000
+steps: 20

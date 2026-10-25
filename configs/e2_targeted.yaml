@@ -1,0 +1,7 @@
+# E2: can an attacker make an image retrieve a caption of their choosing?
+name: e2_targeted
+models: [clip-l14]
+objectives: [toward]
+budgets: [0, 1, 2, 4, 8]
+n_queries: 1000
+steps: 20

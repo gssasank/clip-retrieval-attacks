@@ -1,0 +1,276 @@
+"""Experiment configs and the runner that turns one config into per-query result rows.
+
+Every row is one (model, defense, attack setting, budget, query) combination, so summaries
+and confidence intervals are computed afterwards from raw rows rather than from averages.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import platform
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from tqdm import tqdm
+
+from cra import attacks, defenses
+from cra.data import ImageToTextQuery, download_coco_images, load_mmeb_i2t
+from cra.metrics import ranks
+from cra.models import EmbeddingModel, load_model
+from cra.preprocess import load_batch
+
+OBJECTIVES = ("away", "toward")
+
+
+@dataclass(frozen=True)
+class DefenseConfig:
+    name: str = "none"  # "none" or "jpeg"
+    quality: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.name not in ("none", "jpeg"):
+            raise ValueError(f"Unknown defense {self.name!r}")
+        if self.name == "jpeg" and self.quality is None:
+            raise ValueError("The jpeg defense needs a quality")
+
+    @property
+    def label(self) -> str:
+        return self.name if self.name == "none" else f"{self.name}{self.quality}"
+
+    def apply(self, images: torch.Tensor) -> torch.Tensor:
+        """The defense as deployed: what happens to every input at test time."""
+        if self.name == "jpeg":
+            return defenses.jpeg(images, self.quality)
+        return images
+
+    def attack_view(self, images: torch.Tensor, adaptive: bool) -> torch.Tensor:
+        """What the attacker differentiates through: the defense if adaptive, else nothing."""
+        if self.name == "jpeg" and adaptive:
+            return defenses.jpeg_straight_through(images, self.quality)
+        return images
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    name: str
+    models: tuple[str, ...]
+    budgets: tuple[int, ...]  # L-infinity radius in units of 1/255
+    objectives: tuple[str, ...] = ("away",)
+    task: str = "MSCOCO_i2t"
+    n_queries: int = 1000
+    steps: int = 20
+    step_size_ratio: float = 0.25  # step size = ratio * eps, so 8/255 uses 2/255 steps
+    random_start: bool = True
+    defenses: tuple[DefenseConfig, ...] = field(default_factory=lambda: (DefenseConfig(),))
+    adaptive: tuple[bool, ...] = (True,)
+    batch_size: int = 32
+    seed: int = 0
+    image_root: str = "data/images"
+    output_dir: str = "results"
+    device: str = "auto"
+
+    def __post_init__(self) -> None:
+        bad = set(self.objectives) - set(OBJECTIVES)
+        if bad:
+            raise ValueError(f"Unknown objectives {sorted(bad)}; choose from {OBJECTIVES}")
+        if any(b < 0 for b in self.budgets):
+            raise ValueError("Budgets must be non-negative")
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> ExperimentConfig:
+        raw = dict(raw)
+        raw["defenses"] = tuple(DefenseConfig(**d) for d in raw.get("defenses", [{"name": "none"}]))
+        for key in ("models", "budgets", "objectives", "adaptive"):
+            if key in raw:
+                raw[key] = tuple(raw[key])
+        return cls(**raw)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> ExperimentConfig:
+        return cls.from_dict(yaml.safe_load(Path(path).read_text()))
+
+    def attack_settings(self) -> list[tuple[DefenseConfig, bool]]:
+        """(defense, adaptive) pairs; adaptivity only matters when there is a defense."""
+        settings = []
+        for defense in self.defenses:
+            for adaptive in sorted(set(self.adaptive)) if defense.name != "none" else [True]:
+                settings.append((defense, adaptive))
+        return settings
+
+
+def pick_target(query: ImageToTextQuery, seed: int) -> int:
+    """A fixed, non-positive candidate caption for the targeted attack on this query."""
+    rng = np.random.default_rng([seed, query.query_id])
+    others = [i for i in range(len(query.candidates)) if i != query.positive]
+    return int(rng.choice(others))
+
+
+class TextCache:
+    def __init__(self, model: EmbeddingModel) -> None:
+        self.model = model
+        self._cache: dict[str, torch.Tensor] = {}
+
+    def __call__(self, texts: Sequence[str]) -> torch.Tensor:
+        missing = list(dict.fromkeys(t for t in texts if t not in self._cache))
+        if missing:
+            for text, embedding in zip(missing, self.model.encode_text(missing), strict=True):
+                self._cache[text] = embedding
+        return torch.stack([self._cache[t] for t in texts])
+
+
+def evaluate(
+    model: EmbeddingModel,
+    model_name: str,
+    queries: Sequence[ImageToTextQuery],
+    cfg: ExperimentConfig,
+    image_root: str | Path,
+) -> list[dict]:
+    """Attack every query under every setting in `cfg` and return one row per result."""
+    device = model.device
+    text_cache = TextCache(model)
+    rows: list[dict] = []
+    batches = [queries[i : i + cfg.batch_size] for i in range(0, len(queries), cfg.batch_size)]
+
+    for batch_index, batch in enumerate(tqdm(batches, desc=model_name)):
+        images = load_batch([Path(image_root) / q.image_path for q in batch]).to(device)
+        n_candidates = len(batch[0].candidates)
+        if any(len(q.candidates) != n_candidates for q in batch):
+            raise ValueError("All queries in a batch need the same number of candidates")
+        candidates = text_cache([t for q in batch for t in q.candidates])
+        candidates = candidates.view(len(batch), n_candidates, -1)
+        positive = torch.tensor([q.positive for q in batch], device=device)
+        target = torch.tensor([pick_target(q, cfg.seed) for q in batch], device=device)
+        positive_emb = candidates[torch.arange(len(batch)), positive]
+        target_emb = candidates[torch.arange(len(batch)), target]
+
+        def score(
+            pixels: torch.Tensor, defense: DefenseConfig, candidates=candidates
+        ) -> torch.Tensor:
+            with torch.no_grad():
+                image_emb = model.encode_image(defense.apply(pixels))
+            return torch.einsum("bd,bcd->bc", image_emb, candidates)
+
+        for defense, adaptive in cfg.attack_settings():
+            clean_scores = score(images, defense)
+            clean_rank = ranks(clean_scores, positive)
+            clean_target_rank = ranks(clean_scores, target)
+            clean_true_sim = clean_scores.gather(1, positive.view(-1, 1)).squeeze(1)
+
+            def embed(pixels: torch.Tensor, defense=defense, adaptive=adaptive) -> torch.Tensor:
+                return model.encode_image(defense.attack_view(pixels, adaptive))
+
+            for objective_name in cfg.objectives:
+                objective = (
+                    attacks.away_from(positive_emb)
+                    if objective_name == "away"
+                    else attacks.toward(target_emb)
+                )
+                for budget in cfg.budgets:
+                    eps = budget / 255
+                    generator = torch.Generator(device=device).manual_seed(
+                        cfg.seed * 1_000_003 + batch_index * 1009 + budget
+                    )
+                    adversarial = attacks.pgd_linf(
+                        embed,
+                        images,
+                        objective,
+                        eps=eps,
+                        step_size=cfg.step_size_ratio * eps,
+                        steps=cfg.steps,
+                        random_start=cfg.random_start,
+                        generator=generator,
+                    )
+                    max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
+                    if (max_change > eps + 1e-6).any():
+                        raise RuntimeError("Attack left the perturbation budget")
+                    adv_scores = score(adversarial, defense)
+                    adv_rank = ranks(adv_scores, positive)
+                    adv_target_rank = ranks(adv_scores, target)
+                    adv_true_sim = adv_scores.gather(1, positive.view(-1, 1)).squeeze(1)
+                    for i, query in enumerate(batch):
+                        rows.append(
+                            {
+                                "experiment": cfg.name,
+                                "model": model_name,
+                                "defense": defense.label,
+                                "adaptive": adaptive,
+                                "objective": objective_name,
+                                "budget": budget,
+                                "steps": cfg.steps,
+                                "query_id": query.query_id,
+                                "clean_rank": int(clean_rank[i]),
+                                "adv_rank": int(adv_rank[i]),
+                                "target_index": int(target[i]),
+                                "clean_target_rank": int(clean_target_rank[i]),
+                                "adv_target_rank": int(adv_target_rank[i]),
+                                "clean_true_sim": round(float(clean_true_sim[i]), 6),
+                                "adv_true_sim": round(float(adv_true_sim[i]), 6),
+                                "max_change_255": round(float(max_change[i]) * 255, 4),
+                            }
+                        )
+    return rows
+
+
+def resolve_device(name: str) -> torch.device:
+    if name == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(name)
+
+
+def run(
+    cfg: ExperimentConfig,
+    model_loader: Callable[[str, torch.device], EmbeddingModel] = load_model,
+    queries: Sequence[ImageToTextQuery] | None = None,
+    download: bool = True,
+) -> Path:
+    """Run every model in `cfg`, write rows.csv and run.json, and return the output folder."""
+    torch.manual_seed(cfg.seed)
+    device = resolve_device(cfg.device)
+    if queries is None:
+        queries = load_mmeb_i2t(cfg.task, limit=cfg.n_queries)
+    if download:
+        failed = download_coco_images([q.image_path for q in queries], cfg.image_root)
+        if failed:
+            raise RuntimeError(f"{len(failed)} images failed to download, e.g. {failed[0]}")
+
+    out_dir = Path(cfg.output_dir) / cfg.name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    for model_name in cfg.models:
+        model = model_loader(model_name, device)
+        rows.extend(evaluate(model, model_name, queries, cfg, cfg.image_root))
+        del model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    with open(out_dir / "rows.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    (out_dir / "run.json").write_text(json.dumps(run_metadata(cfg, device), indent=2))
+    return out_dir
+
+
+def run_metadata(cfg: ExperimentConfig, device: torch.device) -> dict:
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = None
+    return {
+        "config": asdict(cfg),
+        "git_commit": commit,
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "device": str(device),
+        "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None,
+        "torch": torch.__version__,
+        "python": platform.python_version(),
+    }
