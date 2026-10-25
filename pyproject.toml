@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clip-retrieval-attacks"
+version = "0.1.0"
+description = "Adversarial attacks and defenses for CLIP image-text retrieval, evaluated with adaptive attacks."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Sasank Garimella", email = "gssasank@gmail.com" }]
+dependencies = [
+    "torch>=2.4",
+    "torchvision>=0.19",
+    "open_clip_torch>=2.24",
+    "datasets>=2.19",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "pyyaml>=6.0",
+    "requests>=2.31",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+
+[project.scripts]
+cra = "cra.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
