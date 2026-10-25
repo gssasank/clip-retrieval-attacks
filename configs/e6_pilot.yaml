@@ -1,0 +1,10 @@
+# E6 pilot: does a stronger attack break published FARE? Same 160 queries, four objectives,
+# so the effect of the rank-aware loss and of APGD can be read off separately against E5.
+name: e6_pilot
+models: [fare4-l14]
+objectives: [away, away_margin, toward, toward_margin]
+budgets: [0, 4]
+n_queries: 160
+steps: 100
+optimizer: apgd
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

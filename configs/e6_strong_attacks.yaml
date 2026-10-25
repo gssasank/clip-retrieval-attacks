@@ -1,0 +1,10 @@
+# E6: the robust models under a stronger white-box attack than E5: APGD with 100 steps and
+# rank-aware objectives that target the ranking Recall@1 and hijack@1 measure.
+name: e6_strong_attacks
+models: [fare4-l14, tecoa4-l14, ours-fare4-l14]
+objectives: [away_margin, toward_margin]
+budgets: [0, 2, 4, 8]
+n_queries: 1000
+steps: 100
+optimizer: apgd
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

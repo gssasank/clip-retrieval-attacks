@@ -95,6 +95,34 @@ def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path, monkeypat
     assert len(calls) == 2 * 2 * 2 * 2
 
 
+def test_apgd_with_margin_objectives(toy_model, toy_queries, tmp_path, monkeypatch):
+    monkeypatch.setattr(attacks, "pgd_linf", lambda *a, **k: pytest.fail("PGD was used"))
+    image_root, queries = toy_queries
+    cfg = ExperimentConfig(
+        name="toy",
+        models=("toy",),
+        budgets=(0, 32),
+        objectives=("away_margin", "toward_margin"),
+        optimizer="apgd",
+        steps=10,
+        batch_size=3,
+        image_root=str(image_root),
+        output_dir=str(tmp_path / "out"),
+    )
+    out_dir = run(cfg, model_loader=lambda name, device: toy_model, queries=queries, download=False)
+    rows = read_rows(out_dir / "rows.csv")
+    assert len(rows) == 6 * 2 * 2 and {r["optimizer"] for r in rows} == {"apgd"}
+    by_setting = {(s["objective"], s["budget"]): s for s in summarize(rows)}
+    away, toward = "away_margin", "toward_margin"
+    assert by_setting[(away, "32")]["recall@1"] < by_setting[(away, "0")]["recall@1"]
+    assert by_setting[(toward, "32")]["hijack@1"] > by_setting[(toward, "0")]["hijack@1"]
+
+
+def test_unknown_optimizer_is_rejected():
+    with pytest.raises(ValueError, match="optimizer"):
+        ExperimentConfig(name="x", models=("m",), budgets=(0,), optimizer="adam")
+
+
 def test_interrupted_run_resumes_finished_models(toy_model, toy_queries, tmp_path):
     image_root, queries = toy_queries
     cfg = ExperimentConfig(

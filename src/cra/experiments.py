@@ -26,7 +26,8 @@ from cra.metrics import ranks
 from cra.models import EmbeddingModel, load_model
 from cra.preprocess import load_batch
 
-OBJECTIVES = ("away", "toward")
+OBJECTIVES = ("away", "toward", "away_margin", "toward_margin")
+OPTIMIZERS = ("pgd", "apgd")
 PRECISIONS = ("fp32", "tf32", "bf16")
 
 
@@ -67,7 +68,8 @@ class ExperimentConfig:
     task: str = "MSCOCO_i2t"
     n_queries: int = 1000
     steps: int = 20
-    step_size_ratio: float = 0.25  # step size = ratio * eps, so 8/255 uses 2/255 steps
+    step_size_ratio: float = 0.25  # PGD step size = ratio * eps, so 8/255 uses 2/255 steps
+    optimizer: str = "pgd"  # "pgd" (fixed step size) or "apgd" (adaptive; ignores the ratio)
     random_start: bool = True
     defenses: tuple[DefenseConfig, ...] = field(default_factory=lambda: (DefenseConfig(),))
     adaptive: tuple[bool, ...] = (True,)
@@ -83,6 +85,8 @@ class ExperimentConfig:
         bad = set(self.objectives) - set(OBJECTIVES)
         if bad:
             raise ValueError(f"Unknown objectives {sorted(bad)}; choose from {OBJECTIVES}")
+        if self.optimizer not in OPTIMIZERS:
+            raise ValueError(f"Unknown optimizer {self.optimizer!r}; choose from {OPTIMIZERS}")
         if any(b < 0 for b in self.budgets):
             raise ValueError("Budgets must be non-negative")
         if self.precision not in PRECISIONS:
@@ -211,12 +215,14 @@ def evaluate(
             def embed(pixels: torch.Tensor, defense=defense, adaptive=adaptive) -> torch.Tensor:
                 return model.encode_image(defense.attack_view(pixels, adaptive))
 
+            objectives = {
+                "away": attacks.away_from(positive_emb),
+                "toward": attacks.toward(target_emb),
+                "away_margin": attacks.away_margin(source_candidates, positive),
+                "toward_margin": attacks.toward_margin(source_candidates, target),
+            }
             for objective_name in cfg.objectives:
-                objective = (
-                    attacks.away_from(positive_emb)
-                    if objective_name == "away"
-                    else attacks.toward(target_emb)
-                )
+                objective = objectives[objective_name]
                 for budget in cfg.budgets:
                     eps = budget / 255
                     shared = attack_view_key(defense, adaptive) == "plain"
@@ -225,16 +231,27 @@ def evaluate(
                         generator = torch.Generator(device=device).manual_seed(
                             cfg.seed * 1_000_003 + batch_index * 1009 + budget
                         )
-                        adversarial = attacks.pgd_linf(
-                            embed,
-                            images,
-                            objective,
-                            eps=eps,
-                            step_size=cfg.step_size_ratio * eps,
-                            steps=cfg.steps,
-                            random_start=cfg.random_start,
-                            generator=generator,
-                        )
+                        if cfg.optimizer == "apgd":
+                            adversarial = attacks.apgd_linf(
+                                embed,
+                                images,
+                                objective,
+                                eps=eps,
+                                steps=cfg.steps,
+                                random_start=cfg.random_start,
+                                generator=generator,
+                            )
+                        else:
+                            adversarial = attacks.pgd_linf(
+                                embed,
+                                images,
+                                objective,
+                                eps=eps,
+                                step_size=cfg.step_size_ratio * eps,
+                                steps=cfg.steps,
+                                random_start=cfg.random_start,
+                                generator=generator,
+                            )
                         if shared:
                             transfer_attacks[(objective_name, budget)] = adversarial
                     max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
@@ -255,6 +272,7 @@ def evaluate(
                                     "objective": objective_name,
                                     "budget": budget,
                                     "steps": cfg.steps,
+                                    "optimizer": cfg.optimizer,
                                     "query_id": query.query_id,
                                     "clean_rank": int(clean_rank[i]),
                                     "adv_rank": int(adv_rank[i]),
