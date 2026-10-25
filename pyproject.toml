@@ -7,12 +7,10 @@ name = "clip-retrieval-attacks"
 version = "0.1.0"
 description = "Adversarial attacks and defenses for CLIP image-text retrieval, evaluated with adaptive attacks."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "Sasank Garimella", email = "gssasank@gmail.com" }]
 dependencies = [
-    "torch>=2.4",
-    "torchvision>=0.19",
-    "open_clip_torch>=2.24",
+    "open_clip_torch>=2.32",
     "datasets>=2.19",
     "numpy>=1.26",
     "pillow>=10.0",
@@ -21,7 +19,12 @@ dependencies = [
     "tqdm>=4.66",
 ]
 
+# Pick one PyTorch build: `uv sync --extra cu130` on a GPU machine, `--extra cpu` otherwise.
 [project.optional-dependencies]
+cpu = ["torch>=2.9", "torchvision>=0.24"]
+cu130 = ["torch>=2.9", "torchvision>=0.24"]
+
+[dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 
 [project.scripts]
@@ -30,9 +33,32 @@ cra = "cra.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu130" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "cu130" },
+]
+torchvision = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
