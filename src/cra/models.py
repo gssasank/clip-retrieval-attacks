@@ -20,6 +20,8 @@ class ModelSpec:
 
 # Robust checkpoints are the adversarially fine-tuned ViT-L/14 models released with
 # Schlarmann et al. (ICML 2024): TeCoA (supervised) and FARE (unsupervised), eps = 4/255.
+# All five start from OpenAI weights, which were trained with QuickGELU, so every model is
+# built with QuickGELU; open_clip's plain configs would silently use GELU instead.
 MODELS: dict[str, ModelSpec] = {
     "clip-b32": ModelSpec("ViT-B-32", "openai", "OpenAI CLIP ViT-B/32"),
     "clip-b16": ModelSpec("ViT-B-16", "openai", "OpenAI CLIP ViT-B/16"),
@@ -93,7 +95,9 @@ def load_model(name: str, device: str | torch.device = "cpu") -> EmbeddingModel:
     if name not in MODELS:
         raise KeyError(f"Unknown model {name!r}; choose from {sorted(MODELS)}")
     spec = MODELS[name]
-    clip_model, _, _ = open_clip.create_model_and_transforms(spec.arch, pretrained=spec.pretrained)
+    clip_model, _, _ = open_clip.create_model_and_transforms(
+        spec.arch, pretrained=spec.pretrained, force_quick_gelu=True
+    )
     tokenizer = open_clip.get_tokenizer(spec.arch)
     clip_model = clip_model.to(device).eval().requires_grad_(False)
 
