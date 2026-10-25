@@ -6,5 +6,8 @@ __pycache__/
 data/
 results/*
 !results/README.md
+!results/e*/
+!results/finetune_*/
+results/*/rows.csv
 *.pt
 checkpoints/

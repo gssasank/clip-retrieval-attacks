@@ -4,7 +4,7 @@ Can an attacker hide an image from the searches it should match, or push it into
 
 This repository studies those questions for CLIP image-to-text retrieval on the [MMEB](https://huggingface.co/datasets/TIGER-Lab/MMEB-eval) MSCOCO task. Every attack and defense is scored by retrieval accuracy over 1,000 candidate captions per image, with bootstrap confidence intervals. Defenses are tested against adaptive attacks, not only against attacks crafted for the undefended model.
 
-**Status:** the code is in place and unit-tested. No results are reported yet; they will be added as each experiment runs.
+**Status:** all experiments have run. Results are below, and the full tables are in [`results/`](results/).
 
 This work began as a Duke course project with Alexander Oh. This repository is a rebuild by Sasank Garimella, with a corrected evaluation and new experiments.
 
@@ -23,6 +23,62 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 | E2 | How often can an attacker make an image retrieve a chosen caption? | `configs/e2_targeted.yaml` |
 | E4 | Do attacks crafted on standard CLIP also fool robust models the attacker never saw? | `configs/e4_transfer.yaml` |
 | E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`, `configs/finetune/fare4_l14.yaml` then `configs/e5_finetuned.yaml` |
+
+## Results
+
+Every run uses CLIP ViT-L/14 (OpenAI weights) and the same 1,000 MMEB MSCOCO queries, each ranked against its 1,000 candidate captions, in bf16 on one DGX Spark. Each `results/<experiment>/` folder holds `summary.md` with 95% bootstrap intervals, the raw per-query rows (`rows.csv.gz`) and `run.json` (config, commit, versions). Intervals are about ±3 points for R@1 near 0.5 and narrower near 0 or 1.
+
+### E1 and E2: standard CLIP is easy to fool
+
+White-box PGD, 20 steps. Without an attack, the target caption is never ranked first (hijack@1 = 0.000).
+
+| budget (/255) | 0 | 1 | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- | --- |
+| R@1 under the hide attack | 0.574 | 0.009 | 0.000 | 0.000 | 0.000 |
+| hijack@1 under the hijack attack | 0.000 | 0.431 | 0.793 | 0.943 | 0.972 |
+
+One intensity level per pixel is enough to hide almost every image. With 50 steps (E5), hijack@1 reaches 0.958 already at 2/255.
+
+### E5: JPEG only stops attackers who ignore it
+
+Hide attack, 50 steps, R@1. *Transfer* attacks the undefended model and then applies JPEG; *adaptive* attacks through JPEG with a straight-through gradient. Without a defense, R@1 is 0.000 at every budget.
+
+| defense | clean | transfer 2/255 | transfer 4/255 | transfer 8/255 | adaptive 2/255 | adaptive 4/255 | adaptive 8/255 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| JPEG q75 | 0.568 | 0.482 | 0.363 | 0.178 | 0.040 | 0.001 | 0.000 |
+| JPEG q50 | 0.559 | 0.516 | 0.479 | 0.372 | 0.102 | 0.014 | 0.000 |
+| JPEG q30 | 0.578 | 0.536 | 0.523 | 0.445 | 0.200 | 0.054 | 0.002 |
+
+Against transfer attacks, JPEG looks like a strong defense. Once the attacker accounts for it, it gives almost no protection at 4/255 and none at 8/255.
+
+### E5: adversarial fine-tuning holds up, at a cost in clean accuracy
+
+Each model is attacked white-box (50 steps). TeCoA and FARE are the published ViT-L/14 checkpoints trained at 4/255. *FARE (ours)* is trained here with `cra finetune`: 20,000 COCO train2014 images, 2 epochs, 1,250 steps, about 2.5 hours on the Spark. Its adversarial loss fell from 575 to 96 ([`train_log.csv`](results/finetune_fare4_l14/train_log.csv)).
+
+| model | clean R@1 | hide R@1, 4/255 | hide R@1, 8/255 | hijack@1, 4/255 | hijack@1, 8/255 |
+| --- | --- | --- | --- | --- | --- |
+| CLIP | 0.574 | 0.000 | 0.000 | 0.989 | 0.996 |
+| TeCoA | 0.416 | 0.246 | 0.074 | 0.002 | 0.025 |
+| FARE | 0.495 | 0.252 | 0.051 | 0.002 | 0.038 |
+| FARE (ours) | 0.453 | 0.140 | 0.020 | 0.006 | 0.103 |
+
+- **Hijacking is nearly impossible** against the robust models, even at twice their training budget.
+- **Hiding is not.** It still works against them at 8/255.
+- **Clean accuracy drops by 8 to 16 points.**
+- **Our FARE trails the published one** on every number. The published checkpoint was trained on ImageNet, with far more images than our 20,000.
+
+### E4: attacks on standard CLIP do not transfer to robust models
+
+Adversarial images are crafted against standard CLIP (20 steps) and then scored on each model.
+
+| scored on | clean R@1 | hide R@1, 8/255 | hijack@1, 8/255 |
+| --- | --- | --- | --- |
+| CLIP (the attacked model) | 0.574 | 0.000 | 0.973 |
+| TeCoA | 0.416 | 0.408 | 0.001 |
+| FARE | 0.495 | 0.478 | 0.000 |
+| FARE (ours) | 0.453 | 0.435 | 0.000 |
+
+The same images that break standard CLIP move the robust models by at most 2 points, so an attacker needs the robust model's own weights.
 
 ## Quick start
 
