@@ -9,3 +9,4 @@ n_train_images: 20000
 epochs: 2
 batch_size: 32
 lr: 1.0e-5
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

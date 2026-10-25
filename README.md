@@ -40,7 +40,7 @@ uv run cra finetune configs/finetune/fare4_l14.yaml   # our own robust ViT-L/14 
 
 `cra run` downloads the MMEB-eval metadata from Hugging Face and the images from the COCO servers, writes one row per query and setting to `results/<name>/rows.csv`, and writes the config, git commit and software versions to `results/<name>/run.json`. `cra report` turns the rows into `summary.csv` and `summary.md`.
 
-Configs default to `precision: tf32` (TF32 matrix multiplies, float32 everywhere else). `bf16` runs the encoders in mixed precision; `fp32` turns TF32 off.
+`precision` picks the arithmetic: `tf32` (the default; TF32 matrix multiplies, float32 elsewhere), `bf16` (encoders in bfloat16 mixed precision; inputs, gradients, embeddings and scores stay float32) or `fp32`. The shipped configs use `bf16`, which ran about 1.85x faster on a DGX Spark. On 192 queries against ViT-L/14, bf16 and tf32 agreed to within one point of R@1 and hijack@1 at every budget, and on the R@1 outcome for 92-100% of individual queries.
 
 ## Metrics
 

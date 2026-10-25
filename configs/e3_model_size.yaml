@@ -5,3 +5,4 @@ objectives: [away, toward]
 budgets: [0, 1, 2, 4, 8]
 n_queries: 1000
 steps: 20
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

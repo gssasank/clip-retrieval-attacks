@@ -13,3 +13,4 @@ defenses:
   - {name: jpeg, quality: 50}
   - {name: jpeg, quality: 30}
 adaptive: [false, true]
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)
