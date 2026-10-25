@@ -8,14 +8,18 @@ guards below raise instead of silently mixing the two.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
+from PIL import Image
 
-COCO_BASE_URL = "https://images.cocodataset.org"
+# The COCO image host serves a certificate for a different name over HTTPS, so images are
+# fetched over HTTP and every file is checked to decode as an image before it is kept.
+COCO_BASE_URL = "http://images.cocodataset.org"
 
 
 @dataclass(frozen=True)
@@ -86,9 +90,13 @@ def download_coco_images(
         try:
             response = requests.get(coco_url(relative), timeout=30)
             response.raise_for_status()
-        except requests.RequestException:
+            with Image.open(io.BytesIO(response.content)) as image:
+                image.verify()
+        except (requests.RequestException, OSError, SyntaxError):
             return relative
-        target.write_bytes(response.content)
+        partial = target.with_name(target.name + ".part")
+        partial.write_bytes(response.content)
+        partial.replace(target)  # never leave a truncated file under the final name
         return None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

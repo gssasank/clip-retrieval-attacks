@@ -21,20 +21,25 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 | --- | --- | --- |
 | E1 | How much does an untargeted attack break retrieval on ViT-L/14? | `configs/e1_untargeted.yaml` |
 | E2 | How often can an attacker make an image retrieve a chosen caption? | `configs/e2_targeted.yaml` |
-| E3 | Are larger CLIP models harder to attack at the same budget? | `configs/e3_model_size.yaml` |
+| E3 | Are larger CLIP models harder to attack at the same budget? | `configs/e3_model_size.yaml` (B/32, B/16) with the L/14 rows of E1 and E2 |
 | E4 | Do attacks crafted on one model transfer to others? | planned |
 | E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`; fine-tuning planned |
 
 ## Quick start
 
+The project uses [uv](https://docs.astral.sh/uv/). Pick the PyTorch build with an extra: `cu130` for an NVIDIA GPU (CUDA 13, x86-64 or Arm), `cpu` otherwise.
+
 ```sh
-pip install -e ".[dev]"
-pytest                      # CPU only, no downloads
-cra run configs/smoke.yaml  # downloads CLIP ViT-B/32 and 32 COCO images
-cra report results/smoke
+uv sync --extra cu130                       # or --extra cpu
+uv run pytest                               # CPU only, no downloads
+uv run cra run configs/smoke.yaml           # downloads CLIP ViT-B/32 and 32 COCO images
+uv run cra report results/smoke
+uv run cra benchmark configs/e*.yaml        # times PGD here and projects each run
 ```
 
 `cra run` downloads the MMEB-eval metadata from Hugging Face and the images from the COCO servers, writes one row per query and setting to `results/<name>/rows.csv`, and writes the config, git commit and software versions to `results/<name>/run.json`. `cra report` turns the rows into `summary.csv` and `summary.md`.
+
+Configs default to `precision: tf32` (TF32 matrix multiplies, float32 everywhere else). `bf16` runs the encoders in mixed precision; `fp32` turns TF32 off.
 
 ## Metrics
 
@@ -47,6 +52,7 @@ cra report results/smoke
 - One preprocessing path (`cra.preprocess`) matches CLIP's inference transform exactly; a unit test checks it against `open_clip`.
 - PGD runs in pixel space with a random start and returns, per image, the strongest iterate it found, so more steps can never report a weaker attack.
 - The adaptive JPEG attack uses real JPEG on the forward pass and an identity gradient on the backward pass (BPDA; Athalye et al., 2018).
+- Transfer attacks are computed once and scored against every defense, so a transfer row and the undefended row for the same query use the same adversarial image.
 - Evaluation images must come from COCO val2014 and training images from COCO train2014; the loaders raise an error otherwise.
 
 ## Layout
@@ -61,6 +67,7 @@ src/cra/
   metrics.py      ranks, Recall@k, bootstrap intervals
   experiments.py  config schema and runner
   report.py       summaries from raw rows
+  benchmark.py    PGD timing and run-time projections
 configs/          one YAML file per experiment
 tests/            CPU unit tests with a small stand-in model
 ```

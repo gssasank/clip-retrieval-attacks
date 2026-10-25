@@ -12,7 +12,7 @@ import platform
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +27,7 @@ from cra.models import EmbeddingModel, load_model
 from cra.preprocess import load_batch
 
 OBJECTIVES = ("away", "toward")
+PRECISIONS = ("fp32", "tf32", "bf16")
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class ExperimentConfig:
     image_root: str = "data/images"
     output_dir: str = "results"
     device: str = "auto"
+    precision: str = "tf32"  # fp32, tf32 (TF32 matmuls), or bf16 (mixed precision encoders)
 
     def __post_init__(self) -> None:
         bad = set(self.objectives) - set(OBJECTIVES)
@@ -82,6 +84,8 @@ class ExperimentConfig:
             raise ValueError(f"Unknown objectives {sorted(bad)}; choose from {OBJECTIVES}")
         if any(b < 0 for b in self.budgets):
             raise ValueError("Budgets must be non-negative")
+        if self.precision not in PRECISIONS:
+            raise ValueError(f"Unknown precision {self.precision!r}; choose from {PRECISIONS}")
 
     @classmethod
     def from_dict(cls, raw: dict) -> ExperimentConfig:
@@ -103,6 +107,22 @@ class ExperimentConfig:
             for adaptive in sorted(set(self.adaptive)) if defense.name != "none" else [True]:
                 settings.append((defense, adaptive))
         return settings
+
+    def attacks_per_query(self) -> int:
+        """Distinct PGD runs per query and model. Transfer attacks are shared across defenses."""
+        views = {attack_view_key(d, a) for d, a in self.attack_settings()}
+        return len(views) * len(self.objectives) * sum(1 for b in self.budgets if b > 0)
+
+
+def attack_view_key(defense: DefenseConfig, adaptive: bool) -> str:
+    """Settings with the same key run the same attack: the plain model unless adaptive."""
+    return defense.label if adaptive and defense.name != "none" else "plain"
+
+
+def apply_precision(model: EmbeddingModel, precision: str) -> None:
+    torch.backends.cuda.matmul.allow_tf32 = precision != "fp32"
+    torch.backends.cudnn.allow_tf32 = precision != "fp32"
+    model.autocast_dtype = torch.bfloat16 if precision == "bf16" else None
 
 
 def pick_target(query: ImageToTextQuery, seed: int) -> int:
@@ -157,6 +177,7 @@ def evaluate(
                 image_emb = model.encode_image(defense.apply(pixels))
             return torch.einsum("bd,bcd->bc", image_emb, candidates)
 
+        transfer_attacks: dict[tuple[str, int], torch.Tensor] = {}
         for defense, adaptive in cfg.attack_settings():
             clean_scores = score(images, defense)
             clean_rank = ranks(clean_scores, positive)
@@ -174,19 +195,24 @@ def evaluate(
                 )
                 for budget in cfg.budgets:
                     eps = budget / 255
-                    generator = torch.Generator(device=device).manual_seed(
-                        cfg.seed * 1_000_003 + batch_index * 1009 + budget
-                    )
-                    adversarial = attacks.pgd_linf(
-                        embed,
-                        images,
-                        objective,
-                        eps=eps,
-                        step_size=cfg.step_size_ratio * eps,
-                        steps=cfg.steps,
-                        random_start=cfg.random_start,
-                        generator=generator,
-                    )
+                    shared = attack_view_key(defense, adaptive) == "plain"
+                    adversarial = transfer_attacks.get((objective_name, budget)) if shared else None
+                    if adversarial is None:
+                        generator = torch.Generator(device=device).manual_seed(
+                            cfg.seed * 1_000_003 + batch_index * 1009 + budget
+                        )
+                        adversarial = attacks.pgd_linf(
+                            embed,
+                            images,
+                            objective,
+                            eps=eps,
+                            step_size=cfg.step_size_ratio * eps,
+                            steps=cfg.steps,
+                            random_start=cfg.random_start,
+                            generator=generator,
+                        )
+                        if shared:
+                            transfer_attacks[(objective_name, budget)] = adversarial
                     max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
                     if (max_change > eps + 1e-6).any():
                         raise RuntimeError("Attack left the perturbation budget")
@@ -245,6 +271,7 @@ def run(
     rows: list[dict] = []
     for model_name in cfg.models:
         model = model_loader(model_name, device)
+        apply_precision(model, cfg.precision)
         rows.extend(evaluate(model, model_name, queries, cfg, cfg.image_root))
         del model
         if device.type == "cuda":
@@ -268,7 +295,7 @@ def run_metadata(cfg: ExperimentConfig, device: torch.device) -> dict:
     return {
         "config": asdict(cfg),
         "git_commit": commit,
-        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "device": str(device),
         "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None,
         "torch": torch.__version__,

@@ -1,8 +1,11 @@
 from pathlib import Path
 
 import pytest
+import torch
 
-from cra.experiments import DefenseConfig, ExperimentConfig, pick_target, run
+from cra import attacks
+from cra.benchmark import benchmark
+from cra.experiments import DefenseConfig, ExperimentConfig, apply_precision, pick_target, run
 from cra.report import read_rows, summarize, to_markdown
 
 CONFIG_DIR = Path(__file__).parents[1] / "configs"
@@ -30,7 +33,38 @@ def test_target_is_never_the_true_caption(toy_queries):
     assert all(pick_target(q, seed=0) != q.positive for q in queries)
 
 
-def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path):
+def test_transfer_attacks_are_counted_once():
+    cfg = ExperimentConfig(
+        name="x",
+        models=("m",),
+        budgets=(0, 8),
+        adaptive=(False, True),
+        defenses=(DefenseConfig(), DefenseConfig("jpeg", 50), DefenseConfig("jpeg", 30)),
+    )
+    # one plain attack shared by none, jpeg50 and jpeg30 transfer, plus two adaptive ones
+    assert cfg.attacks_per_query() == 3
+
+
+def test_bf16_keeps_float32_embeddings_and_gradients(toy_model, images):
+    apply_precision(toy_model, "bf16")
+    x = images.clone().requires_grad_(True)
+    embedding = toy_model.encode_image(x)
+    embedding.sum().backward()
+    assert embedding.dtype == torch.float32 and x.grad.dtype == torch.float32
+    apply_precision(toy_model, "fp32")
+
+
+def test_benchmark_reports_every_config(toy_model):
+    cfg = ExperimentConfig(name="toy", models=("toy",), budgets=(0, 8), n_queries=10, batch_size=2)
+    lines = benchmark([cfg], model_loader=lambda name, device: toy_model, steps=1)
+    assert lines[-1].startswith("total:") and any(line.startswith("toy:") for line in lines)
+
+
+def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path, monkeypatch):
+    calls = []
+    original = attacks.pgd_linf
+    monkeypatch.setattr(attacks, "pgd_linf", lambda *a, **k: calls.append(1) or original(*a, **k))
+
     image_root, queries = toy_queries
     cfg = ExperimentConfig(
         name="toy",
@@ -56,3 +90,5 @@ def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path):
     assert len(summary) == 3 * 2 * 2
     assert "| model |" in to_markdown(summary)
     assert (out_dir / "run.json").exists()
+    # 2 batches x 2 attack views (plain, adaptive jpeg50) x 2 objectives x 2 budgets
+    assert len(calls) == 2 * 2 * 2 * 2

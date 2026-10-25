@@ -33,8 +33,12 @@ class EmbeddingModel(nn.Module):
     """Wraps an image encoder and a text encoder so callers never handle normalization.
 
     `image_encoder` maps normalized pixels to embeddings. `text_encoder` maps a list of
-    strings to embeddings. Both outputs are L2-normalized here.
+    strings to embeddings. Both outputs are L2-normalized here, in float32. Setting
+    `autocast_dtype` (for example torch.bfloat16) runs the encoders in mixed precision;
+    inputs, gradients and embeddings stay float32.
     """
+
+    autocast_dtype: torch.dtype | None = None
 
     def __init__(
         self,
@@ -55,16 +59,22 @@ class EmbeddingModel(nn.Module):
 
     def encode_image(self, pixels: torch.Tensor) -> torch.Tensor:
         """`pixels` is a [B, 3, H, W] tensor in [0, 1]. Gradients flow back to it."""
-        features = self.image_encoder((pixels - self.mean) / self.std)
+        with self._autocast():
+            features = self.image_encoder((pixels - self.mean) / self.std)
         return nn.functional.normalize(features.float(), dim=-1)
 
     @torch.no_grad()
     def encode_text(self, texts: Sequence[str], batch_size: int = 256) -> torch.Tensor:
-        chunks = [
-            self.text_encoder(list(texts[i : i + batch_size]))
-            for i in range(0, len(texts), batch_size)
-        ]
-        return nn.functional.normalize(torch.cat(chunks).float(), dim=-1)
+        with self._autocast():
+            chunks = [
+                self.text_encoder(list(texts[i : i + batch_size])).float()
+                for i in range(0, len(texts), batch_size)
+            ]
+        return nn.functional.normalize(torch.cat(chunks), dim=-1)
+
+    def _autocast(self) -> torch.autocast:
+        dtype = self.autocast_dtype
+        return torch.autocast(self.device.type, dtype=dtype, enabled=dtype is not None)
 
 
 class _OpenClipImageEncoder(nn.Module):

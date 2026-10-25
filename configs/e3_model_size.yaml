@@ -1,6 +1,6 @@
 # E3: are larger CLIP models harder to attack at the same budget?
 name: e3_model_size
-models: [clip-b32, clip-b16, clip-l14]
+models: [clip-b32, clip-b16]  # ViT-L/14 rows come from E1 and E2, same settings
 objectives: [away, toward]
 budgets: [0, 1, 2, 4, 8]
 n_queries: 1000

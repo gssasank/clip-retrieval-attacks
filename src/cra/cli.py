@@ -1,4 +1,4 @@
-"""Command line: `cra run CONFIG`, `cra report RESULTS_DIR`, `cra download`."""
+"""Command line: `cra run CONFIG`, `cra report DIR`, `cra download`, `cra benchmark CONFIG...`."""
 
 from __future__ import annotations
 
@@ -24,6 +24,10 @@ def main(argv: list[str] | None = None) -> None:
     download_parser.add_argument("--n-queries", type=int, default=1000)
     download_parser.add_argument("--image-root", default="data/images")
 
+    bench_parser = commands.add_parser("benchmark", help="time PGD and project run times")
+    bench_parser.add_argument("configs", nargs="+")
+    bench_parser.add_argument("--steps", type=int, default=5)
+
     args = parser.parse_args(argv)
     if args.command == "run":
         out_dir = run(ExperimentConfig.from_yaml(args.config))
@@ -35,6 +39,11 @@ def main(argv: list[str] | None = None) -> None:
         queries = load_mmeb_i2t(args.task, limit=args.n_queries)
         failed = download_coco_images([q.image_path for q in queries], args.image_root)
         print(f"{len(queries) - len(failed)} images ready, {len(failed)} failed")
+    elif args.command == "benchmark":
+        from cra.benchmark import benchmark
+
+        configs = [ExperimentConfig.from_yaml(path) for path in args.configs]
+        print("\n".join(benchmark(configs, steps=args.steps)))
 
 
 if __name__ == "__main__":

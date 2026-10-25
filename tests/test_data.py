@@ -12,7 +12,7 @@ def test_parse_row_puts_true_caption_first():
 def test_coco_url_and_split():
     path = "MSCOCO_i2t/COCO_val2014_000000391895.jpg"
     assert coco_split(path) == "val2014"
-    assert coco_url(path) == "https://images.cocodataset.org/val2014/COCO_val2014_000000391895.jpg"
+    assert coco_url(path) == "http://images.cocodataset.org/val2014/COCO_val2014_000000391895.jpg"
 
 
 def test_eval_rejects_train_images():
