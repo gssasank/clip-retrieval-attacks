@@ -1,0 +1,8 @@
+# E5 (ours): our FARE fine-tune of ViT-L/14 next to the original and the published checkpoints,
+# under the same white-box attacks as e5_robust_checkpoints.
+name: e5_finetuned
+models: [ours-fare4-l14]
+objectives: [away, toward]
+budgets: [0, 2, 4, 8]
+n_queries: 1000
+steps: 50

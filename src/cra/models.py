@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -16,6 +17,7 @@ class ModelSpec:
     arch: str
     pretrained: str | None
     note: str
+    visual_checkpoint: str | None = None  # image-encoder weights from `cra finetune`
 
 
 # Robust checkpoints are the adversarially fine-tuned ViT-L/14 models released with
@@ -28,6 +30,12 @@ MODELS: dict[str, ModelSpec] = {
     "clip-l14": ModelSpec("ViT-L-14", "openai", "OpenAI CLIP ViT-L/14"),
     "tecoa4-l14": ModelSpec("hf-hub:chs20/tecoa4-clip", None, "TeCoA ViT-L/14, eps 4/255"),
     "fare4-l14": ModelSpec("hf-hub:chs20/fare4-clip", None, "FARE ViT-L/14, eps 4/255"),
+    "ours-fare4-l14": ModelSpec(
+        "ViT-L-14",
+        "openai",
+        "ViT-L/14 fine-tuned here with FARE on COCO train2014, eps 4/255",
+        visual_checkpoint="checkpoints/fare4-l14/visual.pt",
+    ),
 }
 
 
@@ -59,11 +67,11 @@ class EmbeddingModel(nn.Module):
     def device(self) -> torch.device:
         return self.mean.device
 
-    def encode_image(self, pixels: torch.Tensor) -> torch.Tensor:
+    def encode_image(self, pixels: torch.Tensor, normalize: bool = True) -> torch.Tensor:
         """`pixels` is a [B, 3, H, W] tensor in [0, 1]. Gradients flow back to it."""
         with self._autocast():
-            features = self.image_encoder((pixels - self.mean) / self.std)
-        return nn.functional.normalize(features.float(), dim=-1)
+            features = self.image_encoder((pixels - self.mean) / self.std).float()
+        return nn.functional.normalize(features, dim=-1) if normalize else features
 
     @torch.no_grad()
     def encode_text(self, texts: Sequence[str], batch_size: int = 256) -> torch.Tensor:
@@ -80,12 +88,14 @@ class EmbeddingModel(nn.Module):
 
 
 class _OpenClipImageEncoder(nn.Module):
-    def __init__(self, clip_model: nn.Module) -> None:
+    """The vision tower alone, so its parameters are exactly what fine-tuning updates."""
+
+    def __init__(self, visual: nn.Module) -> None:
         super().__init__()
-        self.clip_model = clip_model
+        self.visual = visual
 
     def forward(self, normalized: torch.Tensor) -> torch.Tensor:
-        return self.clip_model.encode_image(normalized)
+        return self.visual(normalized)
 
 
 def load_model(name: str, device: str | torch.device = "cpu") -> EmbeddingModel:
@@ -98,6 +108,11 @@ def load_model(name: str, device: str | torch.device = "cpu") -> EmbeddingModel:
     clip_model, _, _ = open_clip.create_model_and_transforms(
         spec.arch, pretrained=spec.pretrained, force_quick_gelu=True
     )
+    if spec.visual_checkpoint is not None:
+        path = Path(spec.visual_checkpoint)
+        if not path.exists():
+            raise FileNotFoundError(f"{path} not found; train it with `cra finetune` first")
+        clip_model.visual.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     tokenizer = open_clip.get_tokenizer(spec.arch)
     clip_model = clip_model.to(device).eval().requires_grad_(False)
 
@@ -106,4 +121,5 @@ def load_model(name: str, device: str | torch.device = "cpu") -> EmbeddingModel:
 
     mean = getattr(clip_model.visual, "image_mean", None) or OPENAI_CLIP_MEAN
     std = getattr(clip_model.visual, "image_std", None) or OPENAI_CLIP_STD
-    return EmbeddingModel(_OpenClipImageEncoder(clip_model), encode_text, mean, std).to(device)
+    image_encoder = _OpenClipImageEncoder(clip_model.visual)
+    return EmbeddingModel(image_encoder, encode_text, mean, std).to(device)

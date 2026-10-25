@@ -7,3 +7,4 @@ data/
 results/*
 !results/README.md
 *.pt
+checkpoints/

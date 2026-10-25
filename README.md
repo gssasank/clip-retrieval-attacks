@@ -23,7 +23,7 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 | E2 | How often can an attacker make an image retrieve a chosen caption? | `configs/e2_targeted.yaml` |
 | E3 | Are larger CLIP models harder to attack at the same budget? | `configs/e3_model_size.yaml` (B/32, B/16) with the L/14 rows of E1 and E2 |
 | E4 | Do attacks crafted on one model transfer to others, including robust ones? | `configs/e4_transfer.yaml` |
-| E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`; fine-tuning planned |
+| E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`, `configs/finetune/fare4_l14.yaml` then `configs/e5_finetuned.yaml` |
 
 ## Quick start
 
@@ -35,6 +35,7 @@ uv run pytest                               # CPU only, no downloads
 uv run cra run configs/smoke.yaml           # downloads CLIP ViT-B/32 and 32 COCO images
 uv run cra report results/smoke
 uv run cra benchmark configs/e*.yaml        # times PGD here and projects each run
+uv run cra finetune configs/finetune/fare4_l14.yaml   # our own robust ViT-L/14 (E5)
 ```
 
 `cra run` downloads the MMEB-eval metadata from Hugging Face and the images from the COCO servers, writes one row per query and setting to `results/<name>/rows.csv`, and writes the config, git commit and software versions to `results/<name>/run.json`. `cra report` turns the rows into `summary.csv` and `summary.md`.
@@ -53,6 +54,7 @@ Configs default to `precision: tf32` (TF32 matrix multiplies, float32 everywhere
 - PGD runs in pixel space with a random start and returns, per image, the strongest iterate it found, so more steps can never report a weaker attack.
 - The adaptive JPEG attack uses real JPEG on the forward pass and an identity gradient on the backward pass (BPDA; Athalye et al., 2018).
 - Transfer attacks are computed once and scored against every defense, so a transfer row and the undefended row for the same query use the same adversarial image.
+- Adversarial fine-tuning follows FARE (Schlarmann et al., 2024): PGD against the current weights at every step, and a loss that keeps adversarial embeddings close to the original model's clean ones. Training images are a seeded sample of COCO train2014, checked to be disjoint from the evaluation images.
 - Evaluation images must come from COCO val2014 and training images from COCO train2014; the loaders raise an error otherwise.
 
 ## Layout
@@ -68,7 +70,8 @@ src/cra/
   experiments.py  config schema and runner
   report.py       summaries from raw rows
   benchmark.py    PGD timing and run-time projections
-configs/          one YAML file per experiment
+  finetune.py     FARE adversarial fine-tuning
+configs/          one YAML file per experiment; configs/finetune/ for training runs
 tests/            CPU unit tests with a small stand-in model
 ```
 

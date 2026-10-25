@@ -1,4 +1,4 @@
-"""Command line: `cra run CONFIG`, `cra report DIR`, `cra download`, `cra benchmark CONFIG...`."""
+"""Command line: `cra run`, `cra report`, `cra download`, `cra benchmark`, `cra finetune`."""
 
 from __future__ import annotations
 
@@ -28,6 +28,9 @@ def main(argv: list[str] | None = None) -> None:
     bench_parser.add_argument("configs", nargs="+")
     bench_parser.add_argument("--steps", type=int, default=5)
 
+    finetune_parser = commands.add_parser("finetune", help="adversarially fine-tune with FARE")
+    finetune_parser.add_argument("config")
+
     args = parser.parse_args(argv)
     if args.command == "run":
         out_dir = run(ExperimentConfig.from_yaml(args.config))
@@ -44,6 +47,10 @@ def main(argv: list[str] | None = None) -> None:
 
         configs = [ExperimentConfig.from_yaml(path) for path in args.configs]
         print("\n".join(benchmark(configs, steps=args.steps)))
+    elif args.command == "finetune":
+        from cra.finetune import FinetuneConfig, finetune
+
+        print(f"Wrote {finetune(FinetuneConfig.from_yaml(args.config))}")
 
 
 if __name__ == "__main__":

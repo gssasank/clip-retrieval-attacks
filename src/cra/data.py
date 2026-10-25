@@ -9,6 +9,8 @@ guards below raise instead of silently mixing the two.
 from __future__ import annotations
 
 import io
+import json
+import zipfile
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,6 +22,7 @@ from PIL import Image
 # The COCO image host serves a certificate for a different name over HTTPS, so images are
 # fetched over HTTP and every file is checked to decode as an image before it is kept.
 COCO_BASE_URL = "http://images.cocodataset.org"
+COCO_ANNOTATIONS_URL = f"{COCO_BASE_URL}/annotations/annotations_trainval2014.zip"
 
 
 @dataclass(frozen=True)
@@ -101,3 +104,31 @@ def download_coco_images(
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return [p for p in pool.map(fetch, sorted(set(image_paths))) if p is not None]
+
+
+def coco_train_images(n: int, seed: int, annotations_dir: str | Path) -> list[str]:
+    """A seeded sample of `n` COCO train2014 image paths, relative to the image root.
+
+    File names come from the official caption annotations, downloaded once (241 MB).
+    """
+    import numpy as np
+
+    archive = Path(annotations_dir) / "annotations_trainval2014.zip"
+    if not archive.exists():
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        partial = archive.with_name(archive.name + ".part")
+        with requests.get(COCO_ANNOTATIONS_URL, stream=True, timeout=60) as response:
+            response.raise_for_status()
+            with open(partial, "wb") as f:
+                for chunk in response.iter_content(chunk_size=1 << 20):
+                    f.write(chunk)
+        partial.replace(archive)
+    with zipfile.ZipFile(archive) as z:
+        captions = json.loads(z.read("annotations/captions_train2014.json"))
+    names = sorted(image["file_name"] for image in captions["images"])
+    if n > len(names):
+        raise ValueError(f"Asked for {n} images but train2014 has {len(names)}")
+    chosen = np.random.default_rng(seed).choice(len(names), size=n, replace=False)
+    paths = [f"train2014/{names[i]}" for i in sorted(chosen)]
+    require_coco_split(paths, "train2014")
+    return paths

@@ -1,0 +1,11 @@
+# FARE adversarial fine-tuning of CLIP ViT-L/14 on 20,000 COCO train2014 images, eps 4/255,
+# with 10-step PGD against the current weights at every step. Writes the `ours-fare4-l14` model.
+name: fare4_l14
+output: ours-fare4-l14
+base_model: clip-l14
+eps: 4
+attack_steps: 10
+n_train_images: 20000
+epochs: 2
+batch_size: 32
+lr: 1.0e-5
