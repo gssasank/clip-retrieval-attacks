@@ -1,8 +1,8 @@
-# E4: do attacks crafted on one CLIP model fool the others, including the robust ones?
-# Attacks use the same seeds as E1-E3, so the diagonal (attacked = scored on) repeats them.
+# E4: an attacker who only has standard CLIP ViT-L/14 crafts attacks on it. Do those attacks also
+# fool the robust models they never saw? clip-l14 is included as the white-box reference.
 name: e4_transfer
-models: [clip-b32, clip-b16, clip-l14]
-transfer_to: [clip-b32, clip-b16, clip-l14, tecoa4-l14, fare4-l14]
+models: [clip-l14]
+transfer_to: [clip-l14, tecoa4-l14, fare4-l14, ours-fare4-l14]
 objectives: [away, toward]
 budgets: [0, 2, 4, 8]
 n_queries: 1000
