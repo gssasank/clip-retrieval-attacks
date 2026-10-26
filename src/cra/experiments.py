@@ -20,7 +20,7 @@ import torch
 import yaml
 from tqdm import tqdm
 
-from cra import attacks, defenses
+from cra import attacks, defenses, patches
 from cra.data import ImageToTextQuery, download_coco_images, load_mmeb_i2t
 from cra.metrics import ranks
 from cra.models import EmbeddingModel, load_model
@@ -38,6 +38,7 @@ SELECTION = {
     "away_multitarget": "away_margin",
 }
 OPTIMIZERS = ("pgd", "apgd")
+THREATS = ("linf", "patch", "typographic")
 PRECISIONS = ("fp32", "tf32", "bf16")
 
 
@@ -73,7 +74,7 @@ class DefenseConfig:
 class ExperimentConfig:
     name: str
     models: tuple[str, ...]
-    budgets: tuple[int, ...]  # L-infinity radius in units of 1/255
+    budgets: tuple[int, ...]  # L-infinity radius in units of 1/255, or patch side in pixels
     objectives: tuple[str, ...] = ("away",)
     task: str = "MSCOCO_i2t"
     n_queries: int = 1000
@@ -81,6 +82,10 @@ class ExperimentConfig:
     step_size_ratio: float = 0.25  # PGD step size = ratio * eps, so 8/255 uses 2/255 steps
     optimizer: str = "pgd"  # "pgd" (fixed step size) or "apgd" (adaptive; ignores the ratio)
     random_start: bool = True
+    # linf: every pixel moves by at most the budget. patch: a square of the given side, at a
+    # fixed random place per query, is optimized freely. typographic: that square shows the
+    # target caption as text, with no optimization.
+    threat: str = "linf"
     restarts: int = 1  # independent random starts per attack; the strongest per query is kept
     n_targets: int = 3  # away_multitarget: wrong captions tried, highest clean score first
     defenses: tuple[DefenseConfig, ...] = field(default_factory=lambda: (DefenseConfig(),))
@@ -99,6 +104,10 @@ class ExperimentConfig:
             raise ValueError(f"Unknown objectives {sorted(bad)}; choose from {OBJECTIVES}")
         if self.optimizer not in OPTIMIZERS:
             raise ValueError(f"Unknown optimizer {self.optimizer!r}; choose from {OPTIMIZERS}")
+        if self.threat not in THREATS:
+            raise ValueError(f"Unknown threat {self.threat!r}; choose from {THREATS}")
+        if self.threat == "typographic" and self.objectives != ("toward",):
+            raise ValueError("The typographic threat writes the target caption: use [toward]")
         if any(b < 0 for b in self.budgets):
             raise ValueError("Budgets must be non-negative")
         if self.restarts < 1 or self.n_targets < 1:
@@ -132,6 +141,8 @@ class ExperimentConfig:
     def attacks_per_query(self) -> int:
         """Distinct PGD runs per query and model. Transfer attacks are shared across defenses."""
         views = {attack_view_key(d, a) for d, a in self.attack_settings()}
+        if self.threat == "typographic":
+            return 0
         runs = sum(self.n_targets if o == "away_multitarget" else 1 for o in self.objectives)
         return len(views) * runs * self.restarts * sum(1 for b in self.budgets if b > 0)
 
@@ -255,20 +266,29 @@ def evaluate(
                     shared = attack_view_key(defense, adaptive) == "plain"
                     adversarial = transfer_attacks.get((objective_name, budget)) if shared else None
                     if adversarial is None:
-                        adversarial = strongest_attack(
+                        adversarial = make_attack(
                             embed,
                             images,
+                            batch,
+                            target,
                             runs_for[objective_name],
                             selection,
-                            eps,
+                            budget,
                             cfg,
                             seed=cfg.seed * 1_000_003 + batch_index * 1009 + budget,
                         )
                         if shared:
                             transfer_attacks[(objective_name, budget)] = adversarial
-                    max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
-                    if (max_change > eps + 1e-6).any():
-                        raise RuntimeError("Attack left the perturbation budget")
+                    change = (adversarial - images).abs()
+                    if cfg.threat == "linf":
+                        max_change = change.flatten(1).amax(dim=1)
+                        if (max_change > eps + 1e-6).any():
+                            raise RuntimeError("Attack left the perturbation budget")
+                    else:
+                        mask = patch_mask_for(batch, budget, cfg, images)
+                        if (change * (1 - mask)).amax() > 1e-6:
+                            raise RuntimeError("Attack changed pixels outside the patch")
+                        max_change = change.flatten(1).amax(dim=1)
                     adv = outcomes(adversarial, defense)
                     for eval_name in scorers:
                         clean_rank, clean_target_rank, clean_true_sim = clean[eval_name]
@@ -285,6 +305,7 @@ def evaluate(
                                     "budget": budget,
                                     "steps": cfg.steps,
                                     "optimizer": cfg.optimizer,
+                                    "threat": cfg.threat,
                                     "query_id": query.query_id,
                                     "clean_rank": int(clean_rank[i]),
                                     "adv_rank": int(adv_rank[i]),
@@ -297,6 +318,45 @@ def evaluate(
                                 }
                             )
     return rows
+
+
+def patch_mask_for(
+    batch: Sequence[ImageToTextQuery], size: int, cfg: ExperimentConfig, images: torch.Tensor
+) -> torch.Tensor:
+    image_size = images.shape[-1]
+    positions = patches.patch_positions([q.query_id for q in batch], size, image_size, cfg.seed)
+    return patches.patch_mask(positions, size, image_size, device=images.device)
+
+
+def make_attack(
+    embed: Callable[[torch.Tensor], torch.Tensor],
+    images: torch.Tensor,
+    batch: Sequence[ImageToTextQuery],
+    target: torch.Tensor,
+    objectives: Sequence[attacks.Objective],
+    selection: attacks.Objective,
+    budget: int,
+    cfg: ExperimentConfig,
+    seed: int,
+) -> torch.Tensor:
+    """The adversarial images for one budget under the configured threat model."""
+    if budget == 0:
+        return images.clone()
+    if cfg.threat == "linf":
+        return strongest_attack(embed, images, objectives, selection, budget / 255, cfg, seed)
+    image_size = images.shape[-1]
+    positions = patches.patch_positions([q.query_id for q in batch], budget, image_size, cfg.seed)
+    if cfg.threat == "typographic":
+        texts = [q.candidates[int(t)] for q, t in zip(batch, target, strict=True)]
+        return patches.typographic(images, texts, positions, budget)
+    mask = patches.patch_mask(positions, budget, image_size, device=images.device)
+
+    def embed_patched(patch: torch.Tensor) -> torch.Tensor:
+        return embed(patches.apply_patch(images, patch, mask))
+
+    # Inside the patch any pixel value is allowed, which is an L-infinity ball of radius 1.
+    patch = strongest_attack(embed_patched, images, objectives, selection, 1.0, cfg, seed)
+    return patches.apply_patch(images, patch, mask)
 
 
 def strongest_attack(

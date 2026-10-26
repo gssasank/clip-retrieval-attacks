@@ -24,6 +24,7 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 | E4 | Do attacks crafted on standard CLIP also fool robust models the attacker never saw? | `configs/e4_transfer.yaml` |
 | E5 | Do JPEG compression and adversarial fine-tuning survive adaptive attacks? | `configs/e5_jpeg.yaml`, `configs/e5_robust_checkpoints.yaml`, `configs/finetune/fare4_l14.yaml` then `configs/e5_finetuned.yaml` |
 | E6 | Can a stronger attack break the robust models? | `configs/e6_pilot.yaml`, `configs/e6_strong_attacks.yaml` |
+| E7 | Do the robust models survive the strongest standard attack, and attacks outside their threat model? | `configs/e7_fp32_check.yaml`, `configs/e7_autoattack_style.yaml`, `configs/e7_typographic.yaml`, `configs/e7_patch.yaml` |
 
 ## Results
 
@@ -110,6 +111,7 @@ uv run cra finetune configs/finetune/fare4_l14.yaml   # our own robust ViT-L/14 
 - PGD runs in pixel space with a random start and returns, per image, the strongest iterate it found, so more steps can never report a weaker attack.
 - Two kinds of objective. The cosine objectives (`away`, `toward`) move the image embedding away from the true caption or toward the target. The rank-aware objectives (`away_margin`, `toward_margin`) maximize the gap between the caption the attacker wants on top and the best competing caption, which is what Recall@1 and hijack@1 measure; this is the retrieval analogue of the margin losses of Carlini and Wagner (2017) and Croce and Hein (2020).
 - `optimizer: apgd` replaces fixed-step PGD with APGD (Croce and Hein, 2020): momentum, a step size that starts at 2 x eps and halves when progress stalls, and restarts from the best point found.
+- `threat: patch` and `threat: typographic` (`cra.patches`) replace the L-infinity budget with a square of the given side, placed at a fixed random position per query. The patch threat optimizes the square freely; the typographic threat writes the target caption into it, with no optimization. The robust models were trained against L-infinity perturbations only.
 - The adaptive JPEG attack uses real JPEG on the forward pass and an identity gradient on the backward pass (BPDA; Athalye et al., 2018).
 - Transfer attacks are computed once and scored against every defense, so a transfer row and the undefended row for the same query use the same adversarial image.
 - Adversarial fine-tuning follows FARE (Schlarmann et al., 2024): PGD against the current weights at every step, and a loss that keeps adversarial embeddings close to the original model's clean ones. Training images are a seeded sample of COCO train2014, checked to be disjoint from the evaluation images.
@@ -138,6 +140,8 @@ tests/            CPU unit tests with a small stand-in model
 - Madry et al., *Towards Deep Learning Models Resistant to Adversarial Attacks*, ICLR 2018.
 - Carlini and Wagner, *Towards Evaluating the Robustness of Neural Networks*, IEEE S&P 2017.
 - Croce and Hein, *Reliable Evaluation of Adversarial Robustness with an Ensemble of Diverse Parameter-free Attacks* (APGD, AutoAttack), ICML 2020.
+- Goh et al., *Multimodal Neurons in Artificial Neural Networks* (typographic attacks on CLIP), Distill 2021.
+- Brown et al., *Adversarial Patch*, 2017.
 - Athalye, Carlini and Wagner, *Obfuscated Gradients Give a False Sense of Security*, ICML 2018.
 - Carlini et al., *On Evaluating Adversarial Robustness*, 2019.
 - Mao et al., *Understanding Zero-Shot Adversarial Robustness for Large-Scale Models* (TeCoA), ICLR 2023.

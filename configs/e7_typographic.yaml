@@ -1,0 +1,10 @@
+# E7 (stickers, no optimization): write the attacker's target caption into a square of the
+# image and check whether retrieval follows it. Outside the L-infinity threat model the robust
+# models were trained for. Budgets are the square's side in pixels on the 224 x 224 input.
+name: e7_typographic
+models: [clip-l14, fare4-l14, tecoa4-l14, ours-fare4-l14]
+threat: typographic
+objectives: [toward]
+budgets: [0, 32, 48, 64, 96]
+n_queries: 1000
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

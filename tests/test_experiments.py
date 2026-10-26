@@ -98,8 +98,8 @@ def test_end_to_end_rows_and_summary(toy_model, toy_queries, tmp_path, monkeypat
     assert len(summary) == 3 * 2 * 2
     assert "| attacked | scored on |" in to_markdown(summary)
     assert (out_dir / "run.json").exists()
-    # 2 batches x 2 attack views (plain, adaptive jpeg50) x 2 objectives x 2 budgets
-    assert len(calls) == 2 * 2 * 2 * 2
+    # 2 batches x 2 attack views (plain, adaptive jpeg50) x 2 objectives x 1 nonzero budget
+    assert len(calls) == 2 * 2 * 2 * 1
 
 
 def test_apgd_with_margin_objectives(toy_model, toy_queries, tmp_path, monkeypatch):
@@ -171,6 +171,53 @@ def test_multitarget_and_dlr_objectives_run_end_to_end(toy_model, toy_queries, t
 def test_restarts_must_be_positive():
     with pytest.raises(ValueError, match="restarts"):
         ExperimentConfig(name="x", models=("m",), budgets=(0,), restarts=0)
+
+
+def test_patch_attack_hijacks_and_stays_in_its_patch(toy_model, toy_queries, tmp_path):
+    image_root, queries = toy_queries
+    cfg = ExperimentConfig(
+        name="toy",
+        models=("toy",),
+        budgets=(0, 32),
+        objectives=("toward_margin",),
+        optimizer="apgd",
+        steps=20,
+        threat="patch",
+        batch_size=3,
+        image_root=str(image_root),
+        output_dir=str(tmp_path / "out"),
+    )
+    out_dir = run(cfg, model_loader=lambda name, device: toy_model, queries=queries, download=False)
+    rows = read_rows(out_dir / "rows.csv")
+    assert {r["threat"] for r in rows} == {"patch"}
+    by_budget = {s["budget"]: s for s in summarize(rows)}
+    assert by_budget["32"]["hijack@1"] > by_budget["0"]["hijack@1"]
+    assert "patch side (px)" in to_markdown(summarize(rows))
+
+
+def test_typographic_attack_writes_the_target_caption(toy_model, toy_queries, tmp_path):
+    image_root, queries = toy_queries
+    cfg = ExperimentConfig(
+        name="toy",
+        models=("toy",),
+        budgets=(0, 32),
+        objectives=("toward",),
+        threat="typographic",
+        batch_size=3,
+        image_root=str(image_root),
+        output_dir=str(tmp_path / "out"),
+    )
+    assert cfg.attacks_per_query() == 0
+    out_dir = run(cfg, model_loader=lambda name, device: toy_model, queries=queries, download=False)
+    rows = read_rows(out_dir / "rows.csv")
+    assert len(rows) == 6 * 2
+    changed = [float(r["max_change_255"]) for r in rows if r["budget"] == "32"]
+    assert all(c > 0 for c in changed)
+
+
+def test_typographic_threat_only_hijacks():
+    with pytest.raises(ValueError, match="typographic"):
+        ExperimentConfig(name="x", models=("m",), budgets=(0,), threat="typographic")
 
 
 def test_unknown_optimizer_is_rejected():

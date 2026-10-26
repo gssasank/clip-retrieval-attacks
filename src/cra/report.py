@@ -42,13 +42,16 @@ def summarize(rows: list[dict], ks: tuple[int, ...] = (1, 5, 10), seed: int = 0)
                 lo, hi = bootstrap_ci(values, seed=seed)
                 out[f"{label}@{k}"] = round(float(values.mean()), 4)
                 out[f"{label}@{k}_ci"] = (round(lo, 4), round(hi, 4))
+        out["threat"] = group[0].get("threat") or "linf"  # older rows are all linf
         out["mean_true_sim"] = round(float(np.mean([float(r["adv_true_sim"]) for r in group])), 4)
         summary.append(out)
     return summary
 
 
 def to_markdown(summary: list[dict], ks: tuple[int, ...] = (1, 10)) -> str:
-    header = ["attacked", "scored on", "defense", "adaptive", "objective", "eps (/255)", "n"]
+    linf = all(s.get("threat", "linf") == "linf" for s in summary)
+    budget = "eps (/255)" if linf else "patch side (px)"
+    header = ["attacked", "scored on", "defense", "adaptive", "objective", budget, "n"]
     header += [f"R@{k}" for k in ks] + [f"hijack@{k}" for k in ks] + ["true-caption sim"]
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     for s in summary:
