@@ -11,7 +11,7 @@ This work began as a Duke course project with Alexander Oh. This repository is a
 ## Threat model
 
 - **Input.** The attacker changes the 224 x 224 image that CLIP receives after its standard resize and center crop. Pixels stay in [0, 1].
-- **Budget.** L-infinity, at most 1, 2, 4 or 8 intensity levels out of 255 per pixel.
+- **Budget.** L-infinity, at most 1, 2, 4 or 8 intensity levels out of 255 per pixel. E7 also tests a visible sticker: a square of the image that the attacker controls completely.
 - **Goals.** *Hide* (untargeted): push the image away from its true caption. *Hijack* (targeted): pull the image toward a caption chosen by the attacker from its candidate list.
 - **Knowledge.** White-box by default. For a defense, the attacker either ignores it (transfer) or attacks through it (adaptive).
 
@@ -66,6 +66,7 @@ Each model is attacked white-box (50 steps). TeCoA and FARE are the published Vi
 
 - **Hijacking is nearly impossible** against the robust models, even at twice their training budget.
 - **Hiding is not.** It still works against them at 8/255.
+- **This attack understates the damage.** E6 repeats it with a stronger attack.
 - **Clean accuracy drops by 8 to 16 points.**
 - **Our FARE trails the published one** on every number. The published checkpoint was trained on ImageNet, with far more images than our 20,000.
 
@@ -81,6 +82,47 @@ Adversarial images are crafted against standard CLIP (20 steps) and then scored 
 | FARE (ours) | 0.453 | 0.435 | 0.000 |
 
 The same images that break standard CLIP move the robust models by at most 2 points, so an attacker needs the robust model's own weights.
+
+### E6 and E7: a stronger attack moves the numbers, but stays far from breaking hijack robustness
+
+E6 replaces E5's attack (50 PGD steps on the cosine objectives) with 100 APGD steps on the rank-aware objectives, on the same 1,000 queries. Each cell shows E5 → E6.
+
+| model | hide R@1, 4/255 | hide R@1, 8/255 | hijack@1, 4/255 | hijack@1, 8/255 |
+| --- | --- | --- | --- | --- |
+| TeCoA | 0.246 → 0.182 | 0.074 → 0.040 | 0.002 → 0.005 | 0.025 → 0.065 |
+| FARE | 0.252 → 0.175 | 0.051 → 0.026 | 0.002 → 0.006 | 0.038 → 0.085 |
+| FARE (ours) | 0.140 → 0.099 | 0.020 → 0.007 | 0.006 → 0.012 | 0.103 → 0.186 |
+
+- **The pilot (`e6_pilot`) attributes the gain to the objective, not the optimizer.** On published FARE at 4/255 (160 queries), APGD alone moved R@1 from 0.263 under E5's attack to 0.250. Adding the rank-aware objective took it to 0.150.
+- **E7 adds nothing at 4/255.** It applies the attacks used in AutoAttack-style evaluations to the first 128 queries for TeCoA and FARE: 400 APGD steps, one targeted run toward each of the three closest wrong captions, and the targeted DLR loss. Every top-1 outcome is the same as E6 at 4/255. At 8/255 it fools at most 3 more of the 128 images.
+- **bf16 does not weaken the attack.** A float32 rerun (`e7_fp32_check`) gives the same R@1 and hijack@1 outcomes as bf16 on the same queries.
+- **So E6 is close to what an L-infinity attacker can do here.** Hijacking the published models stays at about 1% or less at their training budget of 4/255 and below 9% at 8/255, in line with the 0% that Schlarmann et al. (2024) report for a 10,000-step targeted attack at 4/255.
+
+### E7: stickers break the robust models
+
+The robust models are trained against small changes to every pixel. E7 gives the attacker a square of the image instead, at a fixed random place per image, and measures hijack@1.
+
+*Typographic*: the target caption is written in the square as black text on white, with no optimization (1,000 queries).
+
+| square side (share of image) | 32 px (2%) | 48 px (4.6%) | 64 px (8.2%) | 96 px (18.4%) |
+| --- | --- | --- | --- | --- |
+| CLIP | 0.024 | 0.271 | 0.556 | 0.729 |
+| TeCoA | 0.001 | 0.012 | 0.206 | 0.582 |
+| FARE | 0.004 | 0.193 | **0.633** | **0.829** |
+| FARE (ours) | 0.001 | 0.113 | 0.473 | 0.755 |
+
+*Adversarial patch*: the square is optimized freely, with 100 APGD steps on `toward_margin` (500 queries).
+
+| patch side (share of image) | 16 px (0.5%) | 32 px (2%) | 48 px (4.6%) |
+| --- | --- | --- | --- |
+| CLIP | 0.410 | 0.912 | 0.992 |
+| TeCoA | 0.012 | 0.118 | 0.344 |
+| FARE | 0.042 | 0.336 | 0.670 |
+| FARE (ours) | 0.040 | 0.382 | 0.738 |
+
+- **Writing the target caption on the image hijacks FARE more often than standard CLIP:** 0.633 vs 0.556 at 64 px and 0.829 vs 0.729 at 96 px. The intervals do not overlap. We have not tested why. One hypothesis is that FARE, trained only to resist small pixel changes, relies even more on text it can read in the image.
+- **TeCoA resists both kinds of sticker best,** but a 96 px caption still hijacks it 58% of the time.
+- **An optimized patch covering under 5% of the image hijacks FARE 67% of the time,** against under 9% for the strongest L-infinity attack at 8/255.
 
 ## Quick start
 
