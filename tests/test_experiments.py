@@ -6,7 +6,14 @@ import torch
 
 from cra import attacks
 from cra.benchmark import benchmark
-from cra.experiments import DefenseConfig, ExperimentConfig, apply_precision, pick_target, run
+from cra.experiments import (
+    DefenseConfig,
+    ExperimentConfig,
+    apply_precision,
+    pick_target,
+    run,
+    strongest_attack,
+)
 from cra.report import read_rows, summarize, to_markdown
 
 CONFIG_DIR = Path(__file__).parents[1] / "configs"
@@ -116,6 +123,54 @@ def test_apgd_with_margin_objectives(toy_model, toy_queries, tmp_path, monkeypat
     away, toward = "away_margin", "toward_margin"
     assert by_setting[(away, "32")]["recall@1"] < by_setting[(away, "0")]["recall@1"]
     assert by_setting[(toward, "32")]["hijack@1"] > by_setting[(toward, "0")]["hijack@1"]
+
+
+def test_restarts_keep_the_strongest_run(toy_model, images):
+    texts = toy_model.encode_text([f"caption {i}" for i in range(8)]).expand(len(images), 8, -1)
+    positive = torch.zeros(len(images), dtype=torch.long)
+    objective = attacks.away_margin(texts, positive)
+    cfg = ExperimentConfig(name="x", models=("m",), budgets=(4,), optimizer="apgd", steps=5)
+    once = strongest_attack(toy_model.encode_image, images, [objective], objective, 4 / 255, cfg, 3)
+    thrice = strongest_attack(
+        toy_model.encode_image, images, [objective], objective, 4 / 255, replace(cfg, restarts=3), 3
+    )
+    assert (thrice - images).abs().max() <= 4 / 255 + 1e-6
+    with torch.no_grad():
+        # The first restart reuses the single run's seed, so three can never do worse.
+        assert (
+            objective(toy_model.encode_image(thrice))
+            >= objective(toy_model.encode_image(once)) - 1e-6
+        ).all()
+
+
+def test_multitarget_and_dlr_objectives_run_end_to_end(toy_model, toy_queries, tmp_path):
+    image_root, queries = toy_queries
+    cfg = ExperimentConfig(
+        name="strong",
+        models=("toy",),
+        budgets=(0, 32),
+        objectives=("away_multitarget", "toward_dlr"),
+        optimizer="apgd",
+        steps=10,
+        restarts=2,
+        n_targets=3,
+        batch_size=3,
+        image_root=str(image_root),
+        output_dir=str(tmp_path / "out"),
+    )
+    assert cfg.attacks_per_query() == (3 + 1) * 2
+    out_dir = run(cfg, model_loader=lambda name, device: toy_model, queries=queries, download=False)
+    rows = read_rows(out_dir / "rows.csv")
+    assert len(rows) == 6 * 2 * 2
+    by_setting = {(s["objective"], s["budget"]): s for s in summarize(rows)}
+    away, toward = "away_multitarget", "toward_dlr"
+    assert by_setting[(away, "32")]["recall@1"] < by_setting[(away, "0")]["recall@1"]
+    assert by_setting[(toward, "32")]["hijack@1"] > by_setting[(toward, "0")]["hijack@1"]
+
+
+def test_restarts_must_be_positive():
+    with pytest.raises(ValueError, match="restarts"):
+        ExperimentConfig(name="x", models=("m",), budgets=(0,), restarts=0)
 
 
 def test_unknown_optimizer_is_rejected():

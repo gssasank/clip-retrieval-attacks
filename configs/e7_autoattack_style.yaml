@@ -1,0 +1,13 @@
+# E7: the robust models under an AutoAttack-style attack (Croce and Hein, 2020), stronger than E6.
+# Hiding runs APGD-T once per wrong caption (the 3 that score highest on the clean image) and
+# keeps the best; hijacking uses the scale-invariant targeted DLR loss. 400 APGD steps per run,
+# 4x E6's 100, on the first 128 queries so the rows line up with E6.
+name: e7_autoattack_style
+models: [fare4-l14, tecoa4-l14]
+objectives: [away_multitarget, toward_dlr]
+budgets: [0, 4, 8]
+n_queries: 128
+steps: 400
+optimizer: apgd
+n_targets: 3
+precision: bf16  # matches tf32 within noise and runs about 1.85x faster (see README)

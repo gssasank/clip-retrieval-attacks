@@ -26,7 +26,17 @@ from cra.metrics import ranks
 from cra.models import EmbeddingModel, load_model
 from cra.preprocess import load_batch
 
-OBJECTIVES = ("away", "toward", "away_margin", "toward_margin")
+OBJECTIVES = ("away", "toward", "away_margin", "toward_margin", "toward_dlr", "away_multitarget")
+# What decides which run is strongest when an objective is attacked more than once (restarts,
+# or one run per wrong caption for away_multitarget): the ranking outcome each one aims at.
+SELECTION = {
+    "away": "away",
+    "toward": "toward",
+    "away_margin": "away_margin",
+    "toward_margin": "toward_margin",
+    "toward_dlr": "toward_margin",
+    "away_multitarget": "away_margin",
+}
 OPTIMIZERS = ("pgd", "apgd")
 PRECISIONS = ("fp32", "tf32", "bf16")
 
@@ -71,6 +81,8 @@ class ExperimentConfig:
     step_size_ratio: float = 0.25  # PGD step size = ratio * eps, so 8/255 uses 2/255 steps
     optimizer: str = "pgd"  # "pgd" (fixed step size) or "apgd" (adaptive; ignores the ratio)
     random_start: bool = True
+    restarts: int = 1  # independent random starts per attack; the strongest per query is kept
+    n_targets: int = 3  # away_multitarget: wrong captions tried, highest clean score first
     defenses: tuple[DefenseConfig, ...] = field(default_factory=lambda: (DefenseConfig(),))
     adaptive: tuple[bool, ...] = (True,)
     batch_size: int = 32
@@ -89,6 +101,8 @@ class ExperimentConfig:
             raise ValueError(f"Unknown optimizer {self.optimizer!r}; choose from {OPTIMIZERS}")
         if any(b < 0 for b in self.budgets):
             raise ValueError("Budgets must be non-negative")
+        if self.restarts < 1 or self.n_targets < 1:
+            raise ValueError("restarts and n_targets must be at least 1")
         if self.precision not in PRECISIONS:
             raise ValueError(f"Unknown precision {self.precision!r}; choose from {PRECISIONS}")
         if self.transfer_to and any(d.name != "none" for d in self.defenses):
@@ -118,7 +132,8 @@ class ExperimentConfig:
     def attacks_per_query(self) -> int:
         """Distinct PGD runs per query and model. Transfer attacks are shared across defenses."""
         views = {attack_view_key(d, a) for d, a in self.attack_settings()}
-        return len(views) * len(self.objectives) * sum(1 for b in self.budgets if b > 0)
+        runs = sum(self.n_targets if o == "away_multitarget" else 1 for o in self.objectives)
+        return len(views) * runs * self.restarts * sum(1 for b in self.budgets if b > 0)
 
 
 def attack_view_key(defense: DefenseConfig, adaptive: bool) -> str:
@@ -220,38 +235,35 @@ def evaluate(
                 "toward": attacks.toward(target_emb),
                 "away_margin": attacks.away_margin(source_candidates, positive),
                 "toward_margin": attacks.toward_margin(source_candidates, target),
+                "toward_dlr": attacks.toward_dlr(source_candidates, target),
             }
+            runs_for = {name: [objective] for name, objective in objectives.items()}
+            if "away_multitarget" in cfg.objectives:
+                with torch.no_grad():
+                    clean_scores = torch.einsum("bd,bcd->bc", embed(images), source_candidates)
+                is_positive = torch.nn.functional.one_hot(positive, n_candidates).bool()
+                n_targets = min(cfg.n_targets, n_candidates - 1)
+                wrong = clean_scores.masked_fill(is_positive, -torch.inf).topk(n_targets).indices
+                runs_for["away_multitarget"] = [
+                    attacks.away_via(source_candidates, positive, wrong[:, k])
+                    for k in range(n_targets)
+                ]
             for objective_name in cfg.objectives:
-                objective = objectives[objective_name]
+                selection = objectives[SELECTION[objective_name]]
                 for budget in cfg.budgets:
                     eps = budget / 255
                     shared = attack_view_key(defense, adaptive) == "plain"
                     adversarial = transfer_attacks.get((objective_name, budget)) if shared else None
                     if adversarial is None:
-                        generator = torch.Generator(device=device).manual_seed(
-                            cfg.seed * 1_000_003 + batch_index * 1009 + budget
+                        adversarial = strongest_attack(
+                            embed,
+                            images,
+                            runs_for[objective_name],
+                            selection,
+                            eps,
+                            cfg,
+                            seed=cfg.seed * 1_000_003 + batch_index * 1009 + budget,
                         )
-                        if cfg.optimizer == "apgd":
-                            adversarial = attacks.apgd_linf(
-                                embed,
-                                images,
-                                objective,
-                                eps=eps,
-                                steps=cfg.steps,
-                                random_start=cfg.random_start,
-                                generator=generator,
-                            )
-                        else:
-                            adversarial = attacks.pgd_linf(
-                                embed,
-                                images,
-                                objective,
-                                eps=eps,
-                                step_size=cfg.step_size_ratio * eps,
-                                steps=cfg.steps,
-                                random_start=cfg.random_start,
-                                generator=generator,
-                            )
                         if shared:
                             transfer_attacks[(objective_name, budget)] = adversarial
                     max_change = (adversarial - images).abs().flatten(1).amax(dim=1)
@@ -285,6 +297,55 @@ def evaluate(
                                 }
                             )
     return rows
+
+
+def strongest_attack(
+    embed: Callable[[torch.Tensor], torch.Tensor],
+    images: torch.Tensor,
+    objectives: Sequence[attacks.Objective],
+    selection: attacks.Objective,
+    eps: float,
+    cfg: ExperimentConfig,
+    seed: int,
+) -> torch.Tensor:
+    """Run every objective `cfg.restarts` times and keep, per image, the run that scores
+    highest on `selection`. The first run uses `seed`, so one objective with one restart
+    reproduces a plain single attack exactly.
+    """
+    device = images.device
+    best, best_score = images.clone(), torch.full((len(images),), -torch.inf, device=device)
+    for k, objective in enumerate(objectives):
+        for restart in range(cfg.restarts):
+            generator = torch.Generator(device=device).manual_seed(seed + 7919 * (k + 31 * restart))
+            if cfg.optimizer == "apgd":
+                adversarial = attacks.apgd_linf(
+                    embed,
+                    images,
+                    objective,
+                    eps=eps,
+                    steps=cfg.steps,
+                    random_start=cfg.random_start,
+                    generator=generator,
+                )
+            else:
+                adversarial = attacks.pgd_linf(
+                    embed,
+                    images,
+                    objective,
+                    eps=eps,
+                    step_size=cfg.step_size_ratio * eps,
+                    steps=cfg.steps,
+                    random_start=cfg.random_start,
+                    generator=generator,
+                )
+            if len(objectives) == 1 and cfg.restarts == 1:
+                return adversarial
+            with torch.no_grad():
+                score = selection(embed(adversarial))
+            improved = score > best_score
+            best[improved] = adversarial[improved]
+            best_score = torch.where(improved, score, best_score)
+    return best
 
 
 def resolve_device(name: str) -> torch.device:

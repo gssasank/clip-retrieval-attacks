@@ -5,8 +5,10 @@ from cra.attacks import (
     apgd_linf,
     away_from,
     away_margin,
+    away_via,
     pgd_linf,
     toward,
+    toward_dlr,
     toward_margin,
 )
 
@@ -122,6 +124,16 @@ def test_margin_objectives_are_positive_exactly_when_the_ranking_flips():
     first = torch.tensor([0, 0])
     assert (away_margin(candidates, first)(images) > 0).tolist() == [False, True]
     assert (toward_margin(candidates, first)(images) > 0).tolist() == [True, False]
+
+
+def test_dlr_objectives_flip_sign_with_the_ranking():
+    candidates = torch.eye(5).expand(2, 5, 5)  # captions along the axes
+    images = torch.tensor([[0.9, 0.5, 0.1, 0.0, 0.0], [0.1, 0.0, 0.9, 0.3, 0.2]])
+    first = torch.tensor([0, 0])
+    assert (toward_dlr(candidates, first)(images) > 0).tolist() == [True, False]
+    second, third = torch.tensor([1, 1]), torch.tensor([2, 2])
+    assert (away_via(candidates, first, second)(images) > 0).tolist() == [False, False]
+    assert (away_via(candidates, first, third)(images) > 0).tolist() == [False, True]
 
 
 def test_apgd_checkpoints_follow_the_published_schedule():

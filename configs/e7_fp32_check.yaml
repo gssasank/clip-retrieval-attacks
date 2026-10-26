@@ -1,0 +1,10 @@
+# E7 check: is bf16 weakening the attack on robust models? Same queries, seeds and attack as
+# the first 64 queries of e6_pilot, in full float32; compare the rows directly.
+name: e7_fp32_check
+models: [fare4-l14]
+objectives: [away_margin, toward_margin]
+budgets: [0, 4]
+n_queries: 64
+steps: 100
+optimizer: apgd
+precision: fp32

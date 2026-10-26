@@ -65,6 +65,39 @@ def toward_margin(candidates: torch.Tensor, target: torch.Tensor) -> Objective:
     return objective
 
 
+def _dlr_scale(scores: torch.Tensor) -> torch.Tensor:
+    """DLR denominator: the top score minus the mean of the third and fourth highest."""
+    top = scores.topk(4, dim=1).values
+    return (top[:, 0] - (top[:, 2] + top[:, 3]) / 2).clamp_min(1e-12)
+
+
+def toward_dlr(candidates: torch.Tensor, target: torch.Tensor) -> Objective:
+    """Targeted DLR loss (Croce and Hein, 2020): `toward_margin` over the spread of top scores.
+
+    Robust encoders squeeze all caption similarities into a narrow band; dividing by the
+    spread of the top scores is how AutoAttack's APGD-T keeps its steps meaningful there.
+    Same sign as `toward_margin`, so it is positive exactly when the target ranks first.
+    """
+    margin = toward_margin(candidates, target)
+    return lambda image_embeddings: (
+        margin(image_embeddings) / _dlr_scale(_candidate_scores(image_embeddings, candidates))
+    )
+
+
+def away_via(candidates: torch.Tensor, positive: torch.Tensor, wrong: torch.Tensor) -> Objective:
+    """Untargeted through one chosen wrong caption: its similarity minus the true caption's,
+    DLR-scaled. Running this for several wrong captions and keeping the strongest result is
+    AutoAttack's APGD-T applied to retrieval.
+    """
+
+    def objective(image_embeddings: torch.Tensor) -> torch.Tensor:
+        scores = _candidate_scores(image_embeddings, candidates)
+        gap = scores.gather(1, wrong.view(-1, 1)) - scores.gather(1, positive.view(-1, 1))
+        return gap.squeeze(1) / _dlr_scale(scores)
+
+    return objective
+
+
 def _random_start(
     x0: torch.Tensor, eps: float, random_start: bool, generator: torch.Generator | None
 ) -> torch.Tensor:
