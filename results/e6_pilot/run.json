@@ -1,0 +1,49 @@
+{
+  "config": {
+    "name": "e6_pilot",
+    "models": [
+      "fare4-l14"
+    ],
+    "budgets": [
+      0,
+      4
+    ],
+    "objectives": [
+      "away",
+      "away_margin",
+      "toward",
+      "toward_margin"
+    ],
+    "task": "MSCOCO_i2t",
+    "n_queries": 160,
+    "steps": 100,
+    "step_size_ratio": 0.25,
+    "optimizer": "apgd",
+    "random_start": true,
+    "defenses": [
+      {
+        "name": "none",
+        "quality": null
+      }
+    ],
+    "adaptive": [
+      true
+    ],
+    "batch_size": 32,
+    "seed": 0,
+    "image_root": "data/images",
+    "output_dir": "results",
+    "device": "auto",
+    "precision": "bf16",
+    "transfer_to": []
+  },
+  "git_commit": "8686613ca969524f773b1f803657c049f26e1fac",
+  "finished_at": "2026-10-25T21:18:41+00:00",
+  "device": "cuda",
+  "gpu": "NVIDIA GB10",
+  "torch": "2.14.1+cu130",
+  "python": "3.12.3",
+  "completed_models": [
+    "fare4-l14"
+  ]
+}

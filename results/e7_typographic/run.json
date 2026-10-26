@@ -1,0 +1,58 @@
+{
+  "config": {
+    "name": "e7_typographic",
+    "models": [
+      "clip-l14",
+      "fare4-l14",
+      "tecoa4-l14",
+      "ours-fare4-l14"
+    ],
+    "budgets": [
+      0,
+      32,
+      48,
+      64,
+      96
+    ],
+    "objectives": [
+      "toward"
+    ],
+    "task": "MSCOCO_i2t",
+    "n_queries": 1000,
+    "steps": 20,
+    "step_size_ratio": 0.25,
+    "optimizer": "pgd",
+    "random_start": true,
+    "threat": "typographic",
+    "restarts": 1,
+    "n_targets": 3,
+    "defenses": [
+      {
+        "name": "none",
+        "quality": null
+      }
+    ],
+    "adaptive": [
+      true
+    ],
+    "batch_size": 32,
+    "seed": 0,
+    "image_root": "data/images",
+    "output_dir": "results",
+    "device": "auto",
+    "precision": "bf16",
+    "transfer_to": []
+  },
+  "git_commit": "b81856d335f81f2728dc61ef6d33cb38607acfb3",
+  "finished_at": "2026-10-26T11:04:05+00:00",
+  "device": "cuda",
+  "gpu": "NVIDIA GB10",
+  "torch": "2.14.1+cu130",
+  "python": "3.12.3",
+  "completed_models": [
+    "clip-l14",
+    "fare4-l14",
+    "tecoa4-l14",
+    "ours-fare4-l14"
+  ]
+}
