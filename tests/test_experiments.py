@@ -1,15 +1,17 @@
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import torch
 
-from cra import attacks
+from cra import attacks, experiments
 from cra.benchmark import benchmark
 from cra.experiments import (
     DefenseConfig,
     ExperimentConfig,
     apply_precision,
+    cpu_bf16_backward_supported,
     pick_target,
     run,
     strongest_attack,
@@ -54,12 +56,41 @@ def test_transfer_attacks_are_counted_once():
 
 
 def test_bf16_keeps_float32_embeddings_and_gradients(toy_model, images):
-    apply_precision(toy_model, "bf16")
+    supported = cpu_bf16_backward_supported()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        apply_precision(toy_model, "bf16")
+    assert toy_model.autocast_dtype == (torch.bfloat16 if supported else None)
+    assert any("bf16" in str(w.message) for w in caught) != supported
+
+    inner = []
+    hook = toy_model.image_encoder[0].register_forward_hook(lambda m, i, o: inner.append(o.dtype))
     x = images.clone().requires_grad_(True)
     embedding = toy_model.encode_image(x)
     embedding.sum().backward()
-    assert embedding.dtype == torch.float32 and x.grad.dtype == torch.float32
+    hook.remove()
     apply_precision(toy_model, "fp32")
+
+    # The encoder really runs in bf16 where it can; what callers see is float32 either way.
+    assert inner == [torch.bfloat16 if supported else torch.float32]
+    assert embedding.dtype == torch.float32 and x.grad.dtype == torch.float32
+    assert torch.isfinite(x.grad).all() and x.grad.abs().sum() > 0
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_bf16_falls_back_only_where_backward_fails(toy_model, images, monkeypatch, supported):
+    monkeypatch.setattr(experiments, "cpu_bf16_backward_supported", lambda: supported)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore" if not supported else "error")
+        apply_precision(toy_model, "bf16")
+    inner = []
+    hook = toy_model.image_encoder[0].register_forward_hook(lambda m, i, o: inner.append(o.dtype))
+    with torch.no_grad():
+        embedding = toy_model.encode_image(images)  # bf16 forward works on any CPU
+    hook.remove()
+    apply_precision(toy_model, "fp32")
+    assert inner == [torch.bfloat16 if supported else torch.float32]
+    assert embedding.dtype == torch.float32 and toy_model.autocast_dtype is None
 
 
 def test_benchmark_reports_every_config(toy_model):

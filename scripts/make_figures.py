@@ -6,11 +6,13 @@
 
     uv run scripts/make_figures.py
 
-Writes docs/figures/hijack.png and docs/figures/hijack-dark.png.
+Writes docs/figures/hijack.png and docs/figures/hijack-dark.png. Shaded bands are the
+95% bootstrap intervals over queries from each summary.
 """
 
 from __future__ import annotations
 
+import ast
 import csv
 from pathlib import Path
 
@@ -36,17 +38,23 @@ THEMES = {
 }
 
 
-def hijack(experiment: str, model: str, objective: str) -> dict[int, float]:
-    """hijack@1 by budget for one attacked model, scored on itself."""
+Point = tuple[float, float, float]  # hijack@1 and its 95% interval
+
+
+def hijack(experiment: str, model: str, objective: str) -> dict[int, Point]:
+    """hijack@1 with its interval, by budget, for one attacked model scored on itself."""
     with open(RESULTS / experiment / "summary.csv", newline="") as f:
         return {
-            int(r["budget"]): float(r["hijack@1"])
+            int(r["budget"]): (
+                float(r["hijack@1"]),
+                *map(float, ast.literal_eval(r["hijack@1_ci"])),
+            )
             for r in csv.DictReader(f)
             if r["model"] == model and r["eval_model"] == model and r["objective"] == objective
         }
 
 
-def panels() -> list[tuple[str, str, dict[str, dict[int, float]]]]:
+def panels() -> list[tuple[str, str, dict[str, dict[int, Point]]]]:
     # The strongest pixel attack run on each model: E5's already saturates standard CLIP.
     noise = {"clip-l14": hijack("e5_robust_checkpoints", "clip-l14", "toward")}
     for model in ("fare4-l14", "tecoa4-l14", "ours-fare4-l14"):
@@ -67,8 +75,9 @@ def draw(theme: str) -> Path:
         for model, points in series.items():
             label, light, dark = MODELS[model]
             xs = sorted(points)
-            ys = [100 * points[x] for x in xs]
+            ys, lows, highs = ([100 * points[x][i] for x in xs] for i in range(3))
             color = light if theme == "light" else dark
+            ax.fill_between(xs, lows, highs, color=color, alpha=0.14, linewidth=0)
             ax.plot(xs, ys, color=color, linewidth=2, marker="o", markersize=5, label=label)
         ax.set_title(title, loc="left", color=colors["ink"], fontsize=11)
         ax.set_xlabel(xlabel, color=colors["muted"])

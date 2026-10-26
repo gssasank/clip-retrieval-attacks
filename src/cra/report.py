@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 from collections import defaultdict
 from pathlib import Path
 
@@ -14,8 +15,22 @@ GROUP_KEYS = ("model", "eval_model", "defense", "adaptive", "objective", "budget
 
 
 def read_rows(path: str | Path) -> list[dict]:
+    """Read rows.csv, or a gzipped copy of it when the name ends in .gz."""
+    path = Path(path)
+    if path.suffix == ".gz":
+        with gzip.open(path, mode="rt", encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
     with open(path, newline="") as f:
         return list(csv.DictReader(f))
+
+
+def find_rows(results_dir: str | Path) -> Path:
+    """rows.csv if present, else rows.csv.gz (large runs are committed compressed)."""
+    results_dir = Path(results_dir)
+    for name in ("rows.csv", "rows.csv.gz"):
+        if (results_dir / name).is_file():
+            return results_dir / name
+    raise FileNotFoundError(f"No rows.csv or rows.csv.gz in {results_dir}")
 
 
 def summarize(rows: list[dict], ks: tuple[int, ...] = (1, 5, 10), seed: int = 0) -> list[dict]:
@@ -67,7 +82,10 @@ def to_markdown(summary: list[dict], ks: tuple[int, ...] = (1, 10)) -> str:
 
 def write_summary(results_dir: str | Path) -> str:
     results_dir = Path(results_dir)
-    summary = summarize(read_rows(results_dir / "rows.csv"))
+    rows_path = find_rows(results_dir)
+    summary = summarize(read_rows(rows_path))
+    if not summary:
+        raise ValueError(f"No rows in {rows_path}")
     with open(results_dir / "summary.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
         writer.writeheader()

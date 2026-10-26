@@ -1,11 +1,12 @@
 """Worked examples for the write-up: a few queries, every attack, and what each model retrieves.
 
-    uv run python scripts/examples.py 38 40 69 166 201
+    uv run python scripts/examples.py 38
 
 For each query this saves the model input and each attacked version as PNGs, and writes
 examples.json with the true caption, the attacker's caption, and every model's top three
-captions with the ranks of the true and target captions. The attacks use the same targets
-and patch positions as the experiments, so they match the per-query rows in results/.
+captions with the ranks of the true and target captions. The attacks reuse the experiments'
+target captions and patch positions, but they are fresh runs, so their ranks can differ
+from the per-query rows in results/.
 """
 
 from __future__ import annotations

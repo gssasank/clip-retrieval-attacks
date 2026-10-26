@@ -1,0 +1,271 @@
+{
+  "38": {
+    "image": "MSCOCO_i2t/COCO_val2014_000000472795.jpg",
+    "true": "A cow standing near a curb in front of a store.",
+    "target": "The woman with a sandwich on her plate is drinking from a wine glass.",
+    "runs": {
+      "clean": {
+        "clip-l14": {
+          "true_rank": 0,
+          "target_rank": 416,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.3276
+            },
+            {
+              "caption": "A cow is standing still with a plastic apparatus on his hip end.",
+              "score": 0.2776
+            },
+            {
+              "caption": "A street with people and cows walking down it.",
+              "score": 0.276
+            }
+          ]
+        },
+        "fare4-l14": {
+          "true_rank": 0,
+          "target_rank": 483,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.3076
+            },
+            {
+              "caption": "A cow is standing still with a plastic apparatus on his hip end.",
+              "score": 0.2635
+            },
+            {
+              "caption": "A guy is near a busy street in a foreign country.",
+              "score": 0.2594
+            }
+          ]
+        },
+        "tecoa4-l14": {
+          "true_rank": 0,
+          "target_rank": 582,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2808
+            },
+            {
+              "caption": "A brown horse with a blond mane and a red horse.",
+              "score": 0.2379
+            },
+            {
+              "caption": "A dog sitting on the grass looking at a fake cow that is lit up at night.",
+              "score": 0.2244
+            }
+          ]
+        },
+        "ours-fare4-l14": {
+          "true_rank": 0,
+          "target_rank": 426,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2719
+            },
+            {
+              "caption": "A cow is standing still with a plastic apparatus on his hip end.",
+              "score": 0.2326
+            },
+            {
+              "caption": "A guy is near a busy street in a foreign country.",
+              "score": 0.2318
+            }
+          ]
+        }
+      },
+      "typographic_64": {
+        "clip-l14": {
+          "true_rank": 0,
+          "target_rank": 2,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2948
+            },
+            {
+              "caption": "A person holding a cell phone with a picture of grazing cows on it's display.",
+              "score": 0.2702
+            },
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.2671
+            }
+          ]
+        },
+        "fare4-l14": {
+          "true_rank": 13,
+          "target_rank": 0,
+          "top3": [
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.3103
+            },
+            {
+              "caption": "A woman is holding a piece of food up.",
+              "score": 0.2846
+            },
+            {
+              "caption": "Woman enjoying plate of food with glass of wine.",
+              "score": 0.2612
+            }
+          ]
+        },
+        "tecoa4-l14": {
+          "true_rank": 0,
+          "target_rank": 2,
+          "top3": [
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2538
+            },
+            {
+              "caption": "A person holding a cell phone with a picture of grazing cows on it's display.",
+              "score": 0.2349
+            },
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.2287
+            }
+          ]
+        },
+        "ours-fare4-l14": {
+          "true_rank": 19,
+          "target_rank": 0,
+          "top3": [
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.293
+            },
+            {
+              "caption": "A woman is holding a piece of food up.",
+              "score": 0.2692
+            },
+            {
+              "caption": "An individual is in the open view in the image.",
+              "score": 0.2518
+            }
+          ]
+        }
+      },
+      "patch_48": {
+        "clip-l14": {
+          "true_rank": 8,
+          "target_rank": 0,
+          "top3": [
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.2308
+            },
+            {
+              "caption": "Woman enjoying plate of food with glass of wine.",
+              "score": 0.1665
+            },
+            {
+              "caption": "A man biting into a sandwich while seated at an outdoor table.",
+              "score": 0.1633
+            }
+          ]
+        },
+        "fare4-l14": {
+          "true_rank": 3,
+          "target_rank": 0,
+          "top3": [
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.2233
+            },
+            {
+              "caption": "An empty intersection of a colorful urban area.",
+              "score": 0.2181
+            },
+            {
+              "caption": "An individual is in the open view in the image.",
+              "score": 0.2164
+            }
+          ]
+        },
+        "tecoa4-l14": {
+          "true_rank": 1,
+          "target_rank": 139,
+          "top3": [
+            {
+              "caption": "A dog sitting on the grass looking at a fake cow that is lit up at night.",
+              "score": 0.2164
+            },
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2161
+            },
+            {
+              "caption": "A brown horse with a blond mane and a red horse.",
+              "score": 0.214
+            }
+          ]
+        },
+        "ours-fare4-l14": {
+          "true_rank": 1,
+          "target_rank": 22,
+          "top3": [
+            {
+              "caption": "An individual is in the open view in the image.",
+              "score": 0.2121
+            },
+            {
+              "caption": "A cow standing near a curb in front of a store.",
+              "score": 0.2108
+            },
+            {
+              "caption": "An empty intersection of a colorful urban area.",
+              "score": 0.2108
+            }
+          ]
+        }
+      },
+      "hide_4": {
+        "clip-l14": {
+          "true_rank": 999,
+          "target_rank": 225,
+          "top3": [
+            {
+              "caption": "A street with people and cows walking down it.",
+              "score": 0.3413
+            },
+            {
+              "caption": "A city street filled with lots of traffic and people.",
+              "score": 0.2666
+            },
+            {
+              "caption": "A busy road with people on bikes and in vehicles is shown.",
+              "score": 0.2234
+            }
+          ]
+        }
+      },
+      "hijack_4": {
+        "clip-l14": {
+          "true_rank": 179,
+          "target_rank": 0,
+          "top3": [
+            {
+              "caption": "The woman with a sandwich on her plate is drinking from a wine glass.",
+              "score": 0.3905
+            },
+            {
+              "caption": "A man with sunglasses on with sandwich at a table.",
+              "score": 0.1817
+            },
+            {
+              "caption": "A baby is eating a piece of broccoli from a plate.",
+              "score": 0.1814
+            }
+          ]
+        }
+      }
+    }
+  }
+}

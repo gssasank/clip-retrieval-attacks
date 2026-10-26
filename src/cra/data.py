@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
 import zipfile
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -19,9 +20,10 @@ from pathlib import Path
 import requests
 from PIL import Image
 
-# The COCO image host serves a certificate for a different name over HTTPS, so images are
-# fetched over HTTP and every file is checked to decode as an image before it is kept.
-COCO_BASE_URL = "http://images.cocodataset.org"
+# images.cocodataset.org is an S3 bucket whose own HTTPS certificate does not match its name,
+# so images and annotations come from the bucket's path-style S3 address, which serves valid
+# HTTPS. Every image is still checked to decode before it is kept.
+COCO_BASE_URL = "https://s3.amazonaws.com/images.cocodataset.org"
 COCO_ANNOTATIONS_URL = f"{COCO_BASE_URL}/annotations/annotations_trainval2014.zip"
 
 
@@ -84,6 +86,10 @@ def download_coco_images(
 ) -> list[str]:
     """Download missing images to `image_root/<relative path>`. Returns paths that failed."""
     image_root = Path(image_root)
+    root = image_root.resolve()
+    for relative in image_paths:  # check every path before writing anything
+        if not (root / relative).resolve().is_relative_to(root):
+            raise ValueError(f"Image path escapes the image root: {relative}")
 
     def fetch(relative: str) -> str | None:
         target = image_root / relative
@@ -94,12 +100,21 @@ def download_coco_images(
             response = requests.get(coco_url(relative), timeout=30)
             response.raise_for_status()
             with Image.open(io.BytesIO(response.content)) as image:
-                image.verify()
+                image.load()
         except (requests.RequestException, OSError, SyntaxError):
             return relative
-        partial = target.with_name(target.name + ".part")
-        partial.write_bytes(response.content)
-        partial.replace(target)  # never leave a truncated file under the final name
+        partial: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, prefix=target.name + ".", suffix=".part", delete=False
+            ) as tmp:
+                tmp.write(response.content)
+                partial = Path(tmp.name)
+            partial.replace(target)  # never leave a truncated file under the final name
+        except OSError:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
+            return relative
         return None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

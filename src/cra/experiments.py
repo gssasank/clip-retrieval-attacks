@@ -10,9 +10,11 @@ import csv
 import json
 import platform
 import subprocess
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -153,9 +155,43 @@ def attack_view_key(defense: DefenseConfig, adaptive: bool) -> str:
 
 
 def apply_precision(model: EmbeddingModel, precision: str) -> None:
+    """Set TF32 and autocast for `precision`.
+
+    Some CPU builds cannot run bf16 convolutions or matmuls backward (oneDNN raises on
+    platforms without the needed instructions). There bf16 falls back to float32, with a
+    warning, since every attack needs gradients through the image encoder.
+    """
     torch.backends.cuda.matmul.allow_tf32 = precision != "fp32"
     torch.backends.cudnn.allow_tf32 = precision != "fp32"
-    model.autocast_dtype = torch.bfloat16 if precision == "bf16" else None
+    dtype = torch.bfloat16 if precision == "bf16" else None
+    if dtype is not None and model.device.type == "cpu" and not cpu_bf16_backward_supported():
+        warnings.warn(
+            "bf16 autocast backward is not supported on this CPU; running in float32",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        dtype = None
+    model.autocast_dtype = dtype
+
+
+@cache
+def cpu_bf16_backward_supported() -> bool:
+    """Whether a bf16-autocast conv and linear layer can run backward on this CPU."""
+    with torch.enable_grad():
+        with torch.random.fork_rng(devices=[]):  # leave the caller's random stream untouched
+            layers = torch.nn.Sequential(
+                torch.nn.Conv2d(3, 4, kernel_size=2, stride=2),
+                torch.nn.Flatten(),
+                torch.nn.Linear(16, 2),
+            )
+            x = torch.rand(1, 3, 4, 4, requires_grad=True)
+        try:
+            with torch.autocast("cpu", dtype=torch.bfloat16):
+                out = layers(x)
+            out.float().sum().backward()
+        except RuntimeError:
+            return False
+        return x.grad is not None
 
 
 def pick_target(query: ImageToTextQuery, seed: int) -> int:
