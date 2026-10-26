@@ -1,12 +1,12 @@
 # clip-retrieval-attacks
 
-This repo tests adversarial attacks on CLIP image-to-text retrieval—and whether standard defenses actually stop them. We rank each image against 1,000 candidate captions from the [MMEB](https://huggingface.co/datasets/TIGER-Lab/MMEB-eval) MSCOCO task, and an attack either *hides* the image from its true caption or *hijacks* it so that it retrieves a caption the attacker picked. Every defense is tested against an attacker who knows it is there.
+This repo tests adversarial attacks on CLIP image-to-text retrieval, and whether standard defenses actually stop them. We rank each image against 1,000 candidate captions from the [MMEB](https://huggingface.co/datasets/TIGER-Lab/MMEB-eval) MSCOCO task, and an attack either *hides* the image from its true caption or *hijacks* it so that it retrieves a caption the attacker picked. Every defense is tested against an attacker who knows it is there.
 
 We evaluate standard CLIP ViT-L/14 alongside three adversarially fine-tuned checkpoints: the official TeCoA and FARE weights, plus our own FARE model fine-tuned on COCO.
 
 - Changing each pixel by just 1/255 drops Recall@1 from 57% to under 1%, and at 8/255 the attacker's chosen caption ranks first for 97% of images.
 - JPEG compression stops naive attacks, but collapses as soon as the attacker differentiates through it.
-- Adversarially fine-tuned models mostly resist pixel-level hijacking (succeeding ≤9% of the time on published checkpoints and 19% on ours at 8/255) and block transfer attacks from standard CLIP, though you pay an 8–16 point tax on clean accuracy.
+- Adversarially fine-tuned models mostly resist pixel-level hijacking (succeeding ≤9% of the time on published checkpoints and 19% on ours at 8/255) and block transfer attacks from standard CLIP, though you pay an 8 to 16 point tax on clean accuracy.
 - A visible sticker gets straight through them: writing the target caption into a 64 px square hijacks FARE 63% of the time, more often than it hijacks standard CLIP.
 
 <picture>
@@ -89,7 +89,7 @@ At 64 and 96 px, the typographic attack hijacks FARE more often than standard CL
 | E6 | Does a stronger attack change the E5 picture? | `e6_pilot`, `e6_strong_attacks` |
 | E7 | Is E6 near the limit, and do stickers get through? | `e7_fp32_check`, `e7_autoattack_style`, `e7_typographic`, `e7_patch` |
 
-There is no E3—we originally planned a model-size sweep and dropped it.
+There is no E3, because we originally planned a model-size sweep and dropped it.
 
 ## Running it
 
