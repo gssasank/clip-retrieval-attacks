@@ -1,4 +1,4 @@
-# clip-retrieval-attacks
+# CLIP Retrieval Attacks
 
 Adversarial evaluation of CLIP ViT-L/14 image-to-text retrieval across standard and adversarially fine-tuned checkpoints, with a companion write-up at [gssasank.com/projects/breaking-robust-clip](https://gssasank.com/projects/breaking-robust-clip/). Each query scores one image against 1,000 candidate captions from the [MMEB](https://huggingface.co/datasets/TIGER-Lab/MMEB-eval) MSCOCO val2014 task. An attacker either *hides* the image from its labeled caption (lowering Recall@1) or *hijacks* it to rank a fixed random distractor caption first (raising hijack@1).
 
