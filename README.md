@@ -27,9 +27,9 @@ All tables cover 1,000 queries unless noted. Each `results/<experiment>/` folder
 | R@1 under hiding | 0.574 | 0.009 | 0.000 | 0.000 | 0.000 |
 | hijack@1 | 0.000 | 0.431 | 0.793 | 0.943 | 0.972 |
 
-**E5 (JPEG)** tests JPEG pre-processing against 50-step hide PGD (reporting Recall@1). Transfer attacks ignore JPEG; adaptive attacks run real JPEG forward and pass an identity gradient backward (BPDA). Without JPEG, R@1 is 0.000 at every nonzero budget.
+**E5 (JPEG)** tests JPEG pre-processing against 50-step hide PGD (reporting Recall@1). Non-adaptive attacks ignore JPEG; adaptive attacks run real JPEG forward and pass an identity gradient backward (BPDA). Without JPEG, R@1 is 0.000 at every nonzero budget.
 
-| defense | clean | transfer 2 | transfer 4 | transfer 8 | adaptive 2 | adaptive 4 | adaptive 8 |
+| defense | clean | non-adaptive 2 | non-adaptive 4 | non-adaptive 8 | adaptive 2 | adaptive 4 | adaptive 8 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | JPEG q75 | 0.568 | 0.482 | 0.363 | 0.178 | 0.040 | 0.001 | 0.000 |
 | JPEG q50 | 0.559 | 0.516 | 0.479 | 0.372 | 0.102 | 0.014 | 0.000 |
